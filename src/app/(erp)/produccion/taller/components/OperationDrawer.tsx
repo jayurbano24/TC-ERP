@@ -30,6 +30,9 @@ import { LabCertificationStatus } from '@/modules/lab-certification/components/L
 import { LabCertificationBatchStatus } from '@/modules/lab-certification/components/LabCertificationBatchStatus';
 import type { LabBatchSummary } from '@/modules/lab-certification/application/validateLabGateBatch';
 import type { LabValidationResult } from '@/modules/lab-certification/domain/lab-certification.types';
+import {
+  isLabGateDiagnosticTransitionBlocked,
+} from '@/modules/lab-certification/domain/labGateDiagnosticTransition';
 
 type PrediagnosticoCatalogItem = { id: string; name: string; kind?: string };
 type PrediagnosticoSnapshot = {
@@ -358,6 +361,26 @@ export const OperationDrawer = memo(function OperationDrawer({
   const [labBatch, setLabBatch] = useState<LabBatchSummary | null>(null);
   const [labBatchLoading, setLabBatchLoading] = useState(false);
   const [labBatchError, setLabBatchError] = useState<string | null>(null);
+
+  const labDiagnosticExitBlocked = useMemo(() => {
+    if (activeTab !== 'diagnostico') return null;
+    if (!diagnosticResult || (diagnosticResult !== 'reacondicionado' && diagnosticResult !== 'reparacion')) {
+      return null;
+    }
+    if (Array.isArray(selectedForOperation)) {
+      const blocked = labBatch?.results?.find((r) => isLabGateDiagnosticTransitionBlocked(r));
+      if (!blocked) return null;
+      return blocked.message ?? 'Certificación TC-LAB obligatoria no cumplida.';
+    }
+    if (!labCertification || !isLabGateDiagnosticTransitionBlocked(labCertification)) return null;
+    return labCertification.message ?? 'Certificación TC-LAB obligatoria no cumplida.';
+  }, [
+    activeTab,
+    diagnosticResult,
+    labBatch?.results,
+    labCertification,
+    selectedForOperation,
+  ]);
 
   const refreshLabCertification = useMemo(() => {
     return () => {
@@ -1547,6 +1570,13 @@ export const OperationDrawer = memo(function OperationDrawer({
                 </div>
               </div>
 
+              {labDiagnosticExitBlocked ? (
+                <p className="text-[13px] font-bold text-red-800 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-2 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{labDiagnosticExitBlocked}</span>
+                </p>
+              ) : null}
+
               <div className="flex gap-2">
               <Button 
                 variant="outline" 
@@ -1570,6 +1600,7 @@ export const OperationDrawer = memo(function OperationDrawer({
                   loading || 
                   !diagnosticResult || 
                   repairOutcomeBlocked ||
+                  Boolean(labDiagnosticExitBlocked) ||
                   (activeTab === 'diagnostico' && (!cosmeticClass || !labelStatus || selectedDiagnostics.length === 0)) ||
                   (diagnosticResult === 'l3' &&
                     activeTab !== 'diagnostico' &&

@@ -10,6 +10,8 @@ import {
   assertWorkshopDiagnosticOutcomeAllowed,
   assertWorkshopRepairsMatchDiagnostics,
 } from '@/modules/workshop/server/workshopDiagnosticRepairValidation';
+import { mapWorkshopOperateRpcError } from '@/modules/workshop/server/workshopOperateRpcErrors';
+import { assertLabGateDiagnosticOperate } from '@/modules/lab-certification/application/assertLabGateDiagnosticOperate';
 
 export function resolveWorkshopNextStatus(result: string): string {
   if (result === 'reacondicionado') return 'ready_to_dispatch';
@@ -113,15 +115,29 @@ export type WorkshopOperateParams = {
   userId: string;
   userRole?: string;
   operatorName?: string;
+  /** Clave de idempotencia (UUID); la RPC la persiste en la misma TX. */
+  idempotencyKey?: string | null;
 };
 
-/** Actualiza series + auditoría en lotes (servidor, sin N round-trips al browser). */
+/**
+ * Valida prerrequisitos en Node (fail-fast) y muta vía RPC atómica
+ * `workshop_operate_batch_tx` con JWT de usuario (G2–G3).
+ * Lecturas de catálogo/prerreq pueden usar service_role; la mutación no.
+ */
 export async function operateWorkshopSeriesBatch(
-  _userClient: SupabaseClient,
+  userClient: SupabaseClient,
   params: WorkshopOperateParams
 ): Promise<{ processed: number }> {
-  const { seriesIds, result, notes, selectedDiagnostics = [], actionName, userId, userRole, operatorName } =
-    params;
+  const {
+    seriesIds,
+    result,
+    notes,
+    selectedDiagnostics = [],
+    actionName,
+    userId,
+    operatorName,
+    idempotencyKey = null,
+  } = params;
 
   if (seriesIds.length === 0) return { processed: 0 };
 
@@ -173,113 +189,30 @@ export async function operateWorkshopSeriesBatch(
     actionName,
   );
 
-  const nextStatus = resolveWorkshopNextStatus(result);
-  const updateData: Record<string, unknown> = { current_status: nextStatus };
-  if (actionName === 'DIAGNÓSTICO INICIAL COMPLETADO') {
-    updateData.current_diagnostics = selectedDiagnostics;
-  }
-  const persistsRepairs =
-    actionName === 'REPARACIÓN COMPLETADA' ||
-    actionName === 'REPARACIÓN L3 COMPLETADA' ||
-    (actionName === 'CONTROL DE CALIDAD COMPLETADO' && selectedDiagnostics.length > 0);
-
-  if (persistsRepairs) {
-    updateData.current_repairs = selectedDiagnostics;
-  }
-
-  const auditPayload = {
+  await assertLabGateDiagnosticOperate(admin, {
+    actionName,
     result,
-    notes,
-    nextStatus,
-    operator_name: operatorName,
-    diagnostics: actionName === 'DIAGNÓSTICO INICIAL COMPLETADO' ? selectedDiagnostics : undefined,
-    repairs: persistsRepairs ? selectedDiagnostics : undefined,
-    items: persistsRepairs ? selectedDiagnostics : undefined,
-    qc_repair_correction:
-      actionName === 'CONTROL DE CALIDAD COMPLETADO' && selectedDiagnostics.length > 0
-        ? true
-        : undefined,
-    equipment_complete: true,
-    requested_series: seriesIds.length,
-    expanded_series: targetSeriesIds.length,
-  };
+    targetSeriesIds,
+  });
 
-  let processed = 0;
+  // p_operator_id debe coincidir con auth.uid() del JWT (la RPC lo exige; no es fuente de identidad).
+  const { data, error } = await userClient.rpc('workshop_operate_batch_tx', {
+    p_series_ids: targetSeriesIds,
+    p_action_name: actionName,
+    p_result: result,
+    p_notes: notes,
+    p_diagnostics: selectedDiagnostics,
+    p_operator_id: userId,
+    p_operator_name: operatorName ?? null,
+    p_idempotency_key: idempotencyKey,
+  });
 
-  // Update con service role: el endpoint ya autenticó al operador. El client RLS
-  // del usuario puede devolver success con 0 filas (p.ej. puesto "TECNICO JUNIOR"
-  // sin enum operacional `tecnico`) → toast verde y la serie se queda en etapa.
-
-  for (const chunk of chunkIds(targetSeriesIds)) {
-    const { data: updatedRows, error: updateError } = await admin
-      .from('series')
-      .update(updateData)
-      .in('id', chunk)
-      .select('id');
-
-    if (updateError) {
-      const msg = updateError.message || '';
-      if (/current_repairs/i.test(msg) && /does not exist|column/i.test(msg)) {
-        throw new BusinessException(
-          'Falta migración 245 (current_repairs) en la base de datos. Ejecute supabase db push e intente de nuevo.',
-        );
-      }
-      throw new Error(msg);
-    }
-
-    const updatedCount = updatedRows?.length ?? 0;
-    if (updatedCount !== chunk.length) {
-      throw new Error(
-        `No se actualizaron todas las series (${updatedCount}/${chunk.length}). Reintente o revise permisos.`
-      );
-    }
-
-    const auditRows = chunk.flatMap((recordId) => {
-      const rows: Array<Record<string, unknown>> = [];
-
-      if (persistsRepairs && actionName === 'CONTROL DE CALIDAD COMPLETADO') {
-        rows.push({
-          user_id: userId,
-          user_role: userRole || 'Desconocido',
-          module: 'Taller',
-          table_name: 'series',
-          record_id: recordId,
-          action: 'REPARACIÓN CORREGIDA EN QC',
-          severity: 'INFO',
-          new_values: {
-            repairs: selectedDiagnostics,
-            items: selectedDiagnostics,
-            operator_name: operatorName,
-            source_action: actionName,
-            qc_result: result,
-            equipment_complete: true,
-          },
-          user_agent: 'api/v1/workshop/operate-batch',
-        });
-      }
-
-      rows.push({
-        user_id: userId,
-        user_role: userRole || 'Desconocido',
-        module: 'Taller',
-        table_name: 'series',
-        record_id: recordId,
-        action: actionName,
-        severity: 'INFO',
-        new_values: auditPayload,
-        user_agent: 'api/v1/workshop/operate-batch',
-      });
-
-      return rows;
-    });
-
-    const { error: auditError } = await admin.from('erp_audit_logs').insert(auditRows);
-    if (auditError) {
-      throw new Error(`Auditoría: ${auditError.message}`);
-    }
-
-    processed += chunk.length;
+  if (error) {
+    throw mapWorkshopOperateRpcError(error.message);
   }
 
+  const processed = Number(
+    (data as { processed?: number } | null)?.processed ?? targetSeriesIds.length,
+  );
   return { processed };
 }

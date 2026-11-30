@@ -190,7 +190,11 @@ export default function LabCertificationPolicyPage() {
                 <Toggle
                   key={o.operation_code}
                   label={o.label}
-                  hint={o.operation_code.startsWith('GATE:INITIAL') ? 'No bloquea obtención de certificación.' : undefined}
+                  hint={
+                    o.operation_code.startsWith('GATE:INITIAL')
+                      ? 'Controla salida Diagnóstico → Reacondicionado / Reparación cuando el gate transaccional está activo.'
+                      : undefined
+                  }
                   checked={o.block_when_mandatory}
                   onChange={() => toggleOp(o.operation_code)}
                   disabled={!policy.general_obligation_enabled}

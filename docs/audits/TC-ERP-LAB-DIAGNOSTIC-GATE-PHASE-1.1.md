@@ -3,7 +3,8 @@
 **Fecha:** 2026-11-29  
 **Dictamen Fase 1.1:** **PASS** (consolidación técnica + seguridad endurecida + lote informativo).  
 **Dictamen producción / Gate 01 transaccional / Fase 2:** **BLOCKED**.  
-**Seguimiento:** [`TC-ERP-LAB-DIAGNOSTIC-GATE-PHASE-1.2.md`](./TC-ERP-LAB-DIAGNOSTIC-GATE-PHASE-1.2.md) (reconciliación RPC y validación integral).
+**Seguimiento:** [`TC-ERP-LAB-DIAGNOSTIC-GATE-PHASE-1.2.md`](./TC-ERP-LAB-DIAGNOSTIC-GATE-PHASE-1.2.md) (reconciliación RPC y validación integral).  
+**Corte temporal (no retroactividad):** [`TC-ERP-LAB-DIAGNOSTIC-GATE-PHASE-1.3.md`](./TC-ERP-LAB-DIAGNOSTIC-GATE-PHASE-1.3.md).
 
 ---
 

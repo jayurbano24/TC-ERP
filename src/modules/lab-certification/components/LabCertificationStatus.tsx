@@ -35,6 +35,34 @@ function verdictBadge(result: LabValidationResult) {
 }
 
 function policyBadge(result: LabValidationResult) {
+  if (result.state === 'NOT_APPLICABLE_LEGACY_CYCLE') {
+    return (
+      <Badge variant="slate" className="font-black text-xs uppercase">
+        Ciclo legado (sin obligatoriedad)
+      </Badge>
+    );
+  }
+  if (result.state === 'NOT_APPLICABLE_TECHNOLOGY') {
+    return (
+      <Badge variant="slate" className="font-black text-xs uppercase">
+        Tecnología fuera de alcance
+      </Badge>
+    );
+  }
+  if (result.state === 'REQUIRES_REVIEW') {
+    return (
+      <Badge variant="yellow" className="font-black text-xs uppercase">
+        Requiere revisión
+      </Badge>
+    );
+  }
+  if (result.state === 'EXPIRED') {
+    return (
+      <Badge variant="yellow" className="font-black text-xs uppercase">
+        Certificación vencida
+      </Badge>
+    );
+  }
   if (result.vigencyStatus === 'UNKNOWN') {
     return (
       <Badge variant="yellow" className="font-black text-xs uppercase">
@@ -102,9 +130,9 @@ export function LabCertificationStatus({ loading, error, result, onRefresh }: Pr
           <div className="flex flex-wrap gap-1.5">
             {verdictBadge(result)}
             {policyBadge(result)}
-            {result.vigencyStatus === 'STALE' ? (
-              <Badge variant="yellow" className="font-black text-xs uppercase">
-                Ciclo anterior
+            {result.technologyName ? (
+              <Badge variant="slate" className="font-black text-xs uppercase">
+                {result.technologyName}
               </Badge>
             ) : null}
             {result.profile ? (
@@ -160,7 +188,9 @@ export function LabCertificationStatus({ loading, error, result, onRefresh }: Pr
           ) : null}
 
           <p className="text-[11px] font-medium text-slate-500">
-            Fase 1: informativo. El diagnóstico sigue habilitado aunque la política no se cumpla.
+            Fase 1.3: informativo. Corte obligatoriedad{' '}
+            {result.labGateEffectiveFrom ?? '—'} (GT). El diagnóstico sigue habilitado; ciclos legados no
+            requieren certificación.
           </p>
 
           <Link

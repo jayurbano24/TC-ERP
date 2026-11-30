@@ -10,6 +10,13 @@ export type SeriesRowForLab = {
   service_order_id?: string | null;
   ingress_count?: number | null;
   service_orders?: { os_label?: string | null } | null;
+  model_id?: string | null;
+  models?:
+    | {
+        technology_id?: string | null;
+        technologies?: { id?: string; name?: string | null } | null;
+      }
+    | null;
 };
 
 export function buildSerialAliasesFromSeriesRow(row: SeriesRowForLab): string[] {
@@ -24,6 +31,12 @@ export function buildSerialAliasesFromSeriesRow(row: SeriesRowForLab): string[] 
 export function toEquipmentSerialContext(row: SeriesRowForLab): EquipmentSerialContext {
   const aliases = buildSerialAliasesFromSeriesRow(row);
   const primarySerial = aliases[0] ?? '';
+  const technologyId =
+    row.models?.technologies?.id ?? row.models?.technology_id ?? null;
+  const technologyName = row.models?.technologies?.name
+    ? String(row.models.technologies.name)
+    : null;
+
   return {
     seriesId: String(row.id),
     serviceOrderId: row.service_order_id ? String(row.service_order_id) : null,
@@ -33,5 +46,7 @@ export function toEquipmentSerialContext(row: SeriesRowForLab): EquipmentSerialC
     serviceOrderLabel: row.service_orders?.os_label
       ? String(row.service_orders.os_label)
       : undefined,
+    technologyId: technologyId ? String(technologyId) : null,
+    technologyName,
   };
 }

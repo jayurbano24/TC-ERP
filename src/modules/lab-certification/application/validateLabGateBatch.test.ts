@@ -3,6 +3,7 @@ import type { OntRun } from '@/modules/ont-runs/domain/types';
 import { validateLabGateFromRuns } from '../domain/lab-certification.policy';
 import { dedupeCanonicalSeriesIds } from './validateLabGateBatch';
 import { toEquipmentSerialContext } from '../domain/equipmentSerialAliases';
+import { LAB_GATE_CERTIFICATION_TECHNOLOGY_IDS } from '../domain/labGateTechnologyScope';
 
 describe('validateLabGateBatch helpers', () => {
   it('dos series de la misma OS producen un solo canonical id', () => {
@@ -41,7 +42,7 @@ describe('FAIL técnico con evidencia parcial', () => {
       wifiPassword24: '',
       wifiPassword50: '',
       throughput: [],
-      recordedAt: '2026-03-01T00:00:00Z',
+      recordedAt: '2026-12-05T00:00:00Z',
       reportJson: {
         dut: { serial: 'MAC123' },
         certificate_sheet: { rows: [{}, {}, {}, {}] },
@@ -52,11 +53,18 @@ describe('FAIL técnico con evidencia parcial', () => {
       id: 'eq',
       serial_number: 'MAC123',
       ingress_count: 1,
+      models: {
+        technology_id: LAB_GATE_CERTIFICATION_TECHNOLOGY_IDS.EMTA_DOCSIS_3_0,
+        technologies: {
+          id: LAB_GATE_CERTIFICATION_TECHNOLOGY_IDS.EMTA_DOCSIS_3_0,
+          name: 'EMTA 3.0',
+        },
+      },
     });
     const r = validateLabGateFromRuns(
       'INITIAL_DIAGNOSTIC',
       equipment,
-      { cycleStartAt: '2026-01-01T00:00:00Z', confidence: 'high' },
+      { cycleStartAt: '2026-12-01T00:00:00Z', confidence: 'high', source: 'erp_audit_logs' },
       [run],
     );
     expect(r.state).toBe('FAIL');

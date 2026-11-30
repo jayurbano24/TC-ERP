@@ -57,6 +57,10 @@ export function LabCertificationBatchStatus({ loading, error, summary, onRefresh
             <Stat label="Ciclo anterior" value={summary.stale} tone="yellow" />
             <Stat label="Vigencia UNKNOWN" value={summary.unknownVigency} tone="yellow" />
             <Stat label="Inválidas" value={summary.invalid} tone="rose" />
+            <Stat label="Ciclo legado" value={summary.legacyExempt} tone="slate" />
+            <Stat label="Fuera de alcance" value={summary.techExempt} tone="slate" />
+            <Stat label="Requiere revisión" value={summary.requiresReview} tone="yellow" />
+            <Stat label="Vencidas" value={summary.expired} tone="yellow" />
             <Stat label="No cumple política" value={summary.notCompliant} tone="rose" />
           </div>
           <p className="text-[11px] text-slate-500">
@@ -64,7 +68,7 @@ export function LabCertificationBatchStatus({ loading, error, summary, onRefresh
             (sin N+1 por corrida).
           </p>
           <p className="text-[11px] font-medium text-slate-500">
-            Fase 1.1: informativo. No bloquea operación masiva.
+            Fase 1.3: informativo. Ciclos anteriores al corte no requieren certificación obligatoria.
           </p>
         </div>
       ) : null}

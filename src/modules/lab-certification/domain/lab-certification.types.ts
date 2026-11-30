@@ -7,8 +7,17 @@ export type LabRunState =
   | 'INCOMPLETE'
   | 'ABORTED'
   | 'NOT_RUN'
+  /** Corrida de un ciclo anterior — expuesta al cliente como certificación vencida. */
+  | 'EXPIRED'
+  /** Estado interno previo al mapeo a EXPIRED (no usar en contratos UI/API). */
   | 'STALE'
-  | 'INVALID';
+  | 'INVALID'
+  /** Ciclo iniciado antes de `lab_gate_effective_from`; certificación obligatoria no aplica (no es PASS). */
+  | 'NOT_APPLICABLE_LEGACY_CYCLE'
+  /** Tecnología fuera de alcance (IPTV, STB, DTH, etc.). */
+  | 'NOT_APPLICABLE_TECHNOLOGY'
+  /** Datos insuficientes o inconsistentes (tecnología o ingreso); no equivale a PASS. */
+  | 'REQUIRES_REVIEW';
 
 export type LabVigencyStatus = 'OK' | 'STALE' | 'UNKNOWN';
 
@@ -37,6 +46,13 @@ export interface LabValidationResult {
   policyCompliant: boolean;
   /** En Fase 1 no bloquea transacciones; refleja política futura. */
   transactionalBlock: boolean;
+  /** Obligatoriedad de certificación para este ciclo (false = ciclo legado). */
+  gateMandatory?: boolean;
+  /** Fecha de corte configurada (calendario GT). */
+  labGateEffectiveFrom?: string;
+  /** Catálogo `technologies.id` del equipo. */
+  technologyId?: string;
+  technologyName?: string;
 }
 
 export interface EquipmentSerialContext {
@@ -46,6 +62,8 @@ export interface EquipmentSerialContext {
   aliases: string[];
   primarySerial: string;
   serviceOrderLabel?: string;
+  technologyId?: string | null;
+  technologyName?: string | null;
 }
 
 export interface IngressCycleContext {

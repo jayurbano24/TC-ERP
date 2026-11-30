@@ -52,6 +52,7 @@ export async function resolveIngressCycleStart(
     }
   }
 
+  /** Fallback operativo débil: no usar para elegibilidad temporal del gate (ver labGateEffectiveFrom). */
   if (!cycleStartAt && seriesCreatedAt) {
     cycleStartAt = seriesCreatedAt;
     source = 'series.created_at';

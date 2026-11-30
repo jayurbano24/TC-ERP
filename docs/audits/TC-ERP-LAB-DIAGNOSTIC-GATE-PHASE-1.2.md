@@ -163,6 +163,8 @@ Comando: `npm run test:unit -- src/modules/lab-certification/application/labCert
 
 ## 5. Vigencia y cuantificación (prod read-only)
 
+> **Actualización Fase 1.3:** la obligatoriedad de certificación aplica solo a ciclos con ingreso **≥ 2026-11-29 (GT)**. El inventario en diagnóstico anterior al corte queda **fuera** de regularización masiva. Ver [`TC-ERP-LAB-DIAGNOSTIC-GATE-PHASE-1.3.md`](./TC-ERP-LAB-DIAGNOSTIC-GATE-PHASE-1.3.md).
+
 ### 5.1 Población
 
 - Series `in_workshop`: **4306** (distinct `serial_number` plano: 4306).

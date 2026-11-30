@@ -21,6 +21,10 @@ export type LabBatchSummary = {
   unknownVigency: number;
   invalid: number;
   notCompliant: number;
+  legacyExempt: number;
+  techExempt: number;
+  requiresReview: number;
+  expired: number;
   results: LabValidationResult[];
   durationMs: number;
   queries: { seriesLoads: number; ontRunLoads: number };
@@ -41,15 +45,27 @@ function summarize(results: LabValidationResult[]) {
   let unknownVigency = 0;
   let invalid = 0;
   let notCompliant = 0;
+  let legacyExempt = 0;
+  let techExempt = 0;
+  let requiresReview = 0;
+  let expired = 0;
 
   for (const r of results) {
+    if (r.state === 'NOT_APPLICABLE_LEGACY_CYCLE') legacyExempt += 1;
+    if (r.state === 'NOT_APPLICABLE_TECHNOLOGY') techExempt += 1;
+    if (r.state === 'REQUIRES_REVIEW') requiresReview += 1;
     if (r.policyCompliant && r.state === 'PASS') passValid += 1;
     else if (r.policyCompliant && r.state === 'FAIL') failValid += 1;
     if (r.state === 'MISSING') missing += 1;
-    if (r.vigencyStatus === 'STALE' || r.state === 'STALE') stale += 1;
+    if (r.state === 'EXPIRED' || r.vigencyStatus === 'STALE') {
+      stale += 1;
+      expired += 1;
+    }
     if (r.vigencyStatus === 'UNKNOWN') unknownVigency += 1;
     if (r.state === 'INVALID') invalid += 1;
-    if (!r.policyCompliant) notCompliant += 1;
+  const nonEvalExempt =
+      r.state === 'NOT_APPLICABLE_LEGACY_CYCLE' || r.state === 'NOT_APPLICABLE_TECHNOLOGY';
+    if (!r.policyCompliant && !nonEvalExempt) notCompliant += 1;
   }
 
   return {
@@ -61,6 +77,10 @@ function summarize(results: LabValidationResult[]) {
     unknownVigency,
     invalid,
     notCompliant,
+    legacyExempt,
+    techExempt,
+    requiresReview,
+    expired,
   };
 }
 
@@ -97,6 +117,10 @@ export async function validateLabGateBatch(
       unknownVigency: 0,
       invalid: 0,
       notCompliant: 0,
+      legacyExempt: 0,
+      techExempt: 0,
+      requiresReview: 0,
+      expired: 0,
       results: [],
       durationMs: 0,
       queries: { seriesLoads: 0, ontRunLoads: 0 },
@@ -106,7 +130,7 @@ export async function validateLabGateBatch(
   const { data: seriesRows, error } = await supabase
     .from('series')
     .select(
-      'id, serial_number, s2, s3, s4, service_order_id, ingress_count, created_at, service_orders(os_label)',
+      'id, serial_number, s2, s3, s4, service_order_id, ingress_count, created_at, service_orders(os_label), model_id, models:model_id (technology_id, technologies (id, name))',
     )
     .in('id', unique);
 

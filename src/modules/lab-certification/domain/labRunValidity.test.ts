@@ -3,6 +3,7 @@ import type { OntRun } from '@/modules/ont-runs/domain/types';
 import { classifyLabRunState } from './labRunValidity';
 import { validateLabGateFromRuns } from './lab-certification.policy';
 import type { EquipmentSerialContext, IngressCycleContext } from './lab-certification.types';
+import { LAB_GATE_CERTIFICATION_TECHNOLOGY_IDS } from './labGateTechnologyScope';
 
 function baseRun(overrides: Partial<OntRun> = {}): OntRun {
   return {
@@ -30,7 +31,7 @@ function baseRun(overrides: Partial<OntRun> = {}): OntRun {
     wifiPassword24: '',
     wifiPassword50: '',
     throughput: [],
-    recordedAt: '2026-02-01T12:00:00Z',
+    recordedAt: '2026-12-02T12:00:00Z',
     reportJson: {
       dut: { serial: 'SN-A' },
       certificate_sheet: { rows: [{}, {}, {}, {}, {}, {}] },
@@ -45,11 +46,14 @@ const equipment: EquipmentSerialContext = {
   ingressCount: 1,
   aliases: ['SN-A'],
   primarySerial: 'SN-A',
+  technologyId: LAB_GATE_CERTIFICATION_TECHNOLOGY_IDS.ONT_GPON,
+  technologyName: 'ONT',
 };
 
 const cycle: IngressCycleContext = {
-  cycleStartAt: '2026-01-01T00:00:00Z',
+  cycleStartAt: '2026-12-01T00:00:00Z',
   confidence: 'high',
+  source: 'erp_audit_logs',
 };
 
 describe('classifyLabRunState', () => {

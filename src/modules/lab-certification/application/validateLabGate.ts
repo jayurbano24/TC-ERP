@@ -16,7 +16,7 @@ export async function validateLabGateForSeries(
   const { data: row, error } = await supabase
     .from('series')
     .select(
-      'id, serial_number, s2, s3, s4, service_order_id, ingress_count, created_at, service_orders(os_label)',
+      'id, serial_number, s2, s3, s4, service_order_id, ingress_count, created_at, service_orders(os_label), model_id, models:model_id (technology_id, technologies (id, name))',
     )
     .eq('id', seriesId)
     .maybeSingle();

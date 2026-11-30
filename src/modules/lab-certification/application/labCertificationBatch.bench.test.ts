@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { OntRun } from '@/modules/ont-runs/domain/types';
 import { validateLabGateFromRuns } from '../domain/lab-certification.policy';
 import { toEquipmentSerialContext } from '../domain/equipmentSerialAliases';
+import { LAB_GATE_CERTIFICATION_TECHNOLOGY_IDS } from '../domain/labGateTechnologyScope';
 
 function syntheticRun(serial: string, i: number): OntRun {
   return {
@@ -50,11 +51,18 @@ function benchEquipments(n: number) {
       id: `eq-${i}`,
       serial_number: serial,
       ingress_count: 1,
+      models: {
+        technology_id: LAB_GATE_CERTIFICATION_TECHNOLOGY_IDS.ONT_GPON,
+        technologies: {
+          id: LAB_GATE_CERTIFICATION_TECHNOLOGY_IDS.ONT_GPON,
+          name: 'ONT',
+        },
+      },
     });
     validateLabGateFromRuns(
       'INITIAL_DIAGNOSTIC',
       equipment,
-      { cycleStartAt: '2026-01-01T00:00:00Z', confidence: 'high' },
+      { cycleStartAt: '2026-12-01T00:00:00Z', confidence: 'high', source: 'erp_audit_logs' },
       runs.filter((r) => r.serial === serial),
     );
     validations += 1;

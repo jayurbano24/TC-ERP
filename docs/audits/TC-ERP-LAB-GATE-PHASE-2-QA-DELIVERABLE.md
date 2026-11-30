@@ -29,13 +29,15 @@ En producción sigue `workshop_operate_series_batch_tx` (279). Paridad requerida
 3. `RAISE` con prefijo `LAB_GATE_BLOCKED: series <uuid> — <mensaje>`.
 4. **No aplicar** en prod sin autorización separada.
 
-## Resultados de prueba (2026-11-30, QA aislado)
+## Resultados de prueba (validación final Gate 01, QA aislado)
 
 | Suite | Resultado |
 | :--- | :--- |
-| `labGateDiagnosticTransition.test.ts` + `assertLabGateDiagnosticOperate.test.ts` | **8/8 PASS** |
-| `test:integration:lab-gate-diagnostic-operate` | **3/3 PASS** (tras `supabase:isolated:reset` + 297) |
-| Migración 297 aplicada en reset aislado | **OK** |
+| `src/modules/lab-certification` (unit) | **88/88 PASS** |
+| `test:integration:lab-gate-diagnostic-operate` | **7/7 PASS** (297 + `labGateTsSqlParity` + adaptador 279) |
+| Migraciones 297 + 298 en reset aislado | **OK** (298 = referencia contrato 279, no prod) |
+
+Matriz detallada: [`GATE-01-VALIDATION-FINAL.md`](./GATE-01-VALIDATION-FINAL.md).
 
 ## QA — comandos
 
@@ -52,5 +54,5 @@ npm run test:integration:lab-gate-policy
 | Criterio | QA | Prod |
 | :--- | :--- | :--- |
 | Gate 01 Diagnóstico | **PASS** (con migración 297 + pruebas) | **BLOCKED** |
-| RPC 279 alineada | Diseño documentado | **PENDIENTE** |
+| RPC 279 alineada | `298` + test `lab_gate_assert_diagnostic_workshop_batch` | **PENDIENTE** en prod |
 | `transactional_gate_authorized` | Script controlado QA | **false** |

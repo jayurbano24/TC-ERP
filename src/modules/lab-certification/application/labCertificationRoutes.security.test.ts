@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextResponse } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
@@ -38,6 +38,13 @@ vi.mock('@/lib/supabase/server', () => ({
 }));
 
 describe('lab-certification API (integración mock)', () => {
+  type GetHandler = typeof import('@/app/api/v1/workshop/lab-certification/route').GET;
+  let GET: GetHandler;
+
+  beforeAll(async () => {
+    ({ GET } = await import('@/app/api/v1/workshop/lab-certification/route'));
+  }, 30_000);
+
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getSupabaseServerClient.mockReturnValue({});
@@ -47,7 +54,6 @@ describe('lab-certification API (integración mock)', () => {
     mocks.requireApiUser.mockResolvedValue(
       NextResponse.json({ error: 'Unauthorized' }, { status: 401 }),
     );
-    const { GET } = await import('@/app/api/v1/workshop/lab-certification/route');
     const res = await GET(new Request('http://x/api?seriesId=00000000-0000-4000-8000-000000000001'));
     expect(res.status).toBe(401);
   });
@@ -55,7 +61,6 @@ describe('lab-certification API (integración mock)', () => {
   it('GET rechaza sin rol taller', async () => {
     mocks.requireApiUser.mockResolvedValue({ user: { id: 'u1' } });
     mocks.userHasAnyOperationalRole.mockResolvedValue(false);
-    const { GET } = await import('@/app/api/v1/workshop/lab-certification/route');
     const res = await GET(new Request('http://x/api?seriesId=00000000-0000-4000-8000-000000000001'));
     expect(res.status).toBe(403);
   });
@@ -64,7 +69,6 @@ describe('lab-certification API (integración mock)', () => {
     mocks.requireApiUser.mockResolvedValue({ user: { id: 'u1' } });
     mocks.userHasAnyOperationalRole.mockResolvedValue(true);
     mocks.userCanAccessWorkshopTab.mockResolvedValue(false);
-    const { GET } = await import('@/app/api/v1/workshop/lab-certification/route');
     const res = await GET(new Request('http://x/api?seriesId=00000000-0000-4000-8000-000000000001'));
     expect(res.status).toBe(403);
   });
@@ -74,7 +78,6 @@ describe('lab-certification API (integración mock)', () => {
     mocks.userHasAnyOperationalRole.mockResolvedValue(true);
     mocks.userCanAccessWorkshopTab.mockResolvedValue(true);
     mocks.assertScope.mockResolvedValue({ ok: false, missing: ['x'] });
-    const { GET } = await import('@/app/api/v1/workshop/lab-certification/route');
     const sid = '00000000-0000-4000-8000-000000000099';
     const res = await GET(new Request(`http://x/api?seriesId=${sid}`));
     expect(res.status).toBe(404);
@@ -83,7 +86,6 @@ describe('lab-certification API (integración mock)', () => {
   it('GET rechaza gate inválido (validación Zod)', async () => {
     mocks.requireApiUser.mockResolvedValue({ user: { id: 'u1' } });
     mocks.userHasAnyOperationalRole.mockResolvedValue(true);
-    const { GET } = await import('@/app/api/v1/workshop/lab-certification/route');
     const sid = 'aaaaaaaa-bbbb-4ccc-dddd-eeeeeeeeeeee';
     const res = await GET(new Request(`http://x/api?seriesId=${sid}&gate=INVALID`));
     expect(res.status).toBe(400);

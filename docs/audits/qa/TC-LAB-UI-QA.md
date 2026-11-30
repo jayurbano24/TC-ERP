@@ -1,6 +1,8 @@
-# TC-LAB — Evidencia QA UI (Fase 1.2)
+# TC-LAB — Evidencia QA UI (Fase 1.3)
 
-**Estado:** **PENDING** — capturas no ejecutadas en esta sesión (sin `next dev` + credenciales QA documentadas).
+**Estado:** **PENDING** (Gate G6). Sin `next dev` + credenciales QA en entorno autorizado.
+
+**Estados a verificar (Fase 1.3):** PASS/FAIL, MISSING, EXPIRED, NOT_APPLICABLE_TECHNOLOGY, NOT_APPLICABLE_LEGACY_CYCLE, REQUIRES_REVIEW — badges en individual y contadores en lote.
 
 ## Checklist reproducible
 

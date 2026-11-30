@@ -8,6 +8,19 @@
 **Precedente auditoría:** [`TC-ERP-LAB-DIAGNOSTIC-GATE-PHASE-1.3.md`](./TC-ERP-LAB-DIAGNOSTIC-GATE-PHASE-1.3.md)  
 **Estado operativo:** informativo (seed y defaults); **Gate 01 prod BLOCKED**. **Sin** push / merge / deploy / migraciones prod / RPC prod.
 
+**Cadena commits locales (post-`6fc5ac7`):** `91113e0` (migr. 290–292 QA) · `055606f` (atomicidad compensada) · `76be286` (dev:isolated + integración).
+
+### Tablero de cierre
+
+| Ítem | Dictamen |
+| :--- | :---: |
+| Perfil Next.js aislado | **PASS** — `npm run dev:isolated`, puerto **3001**, `.next-isolated`, guard anti-prod, banner QA |
+| Atomicidad configuración | **PASS** (compensación app; no RPC única) — commit `055606f` |
+| JWT real y seguridad API | **PARTIAL** — 401 verificado en `:3001`; suite JWT depende de Auth estable tras reset |
+| QA visual panel | **BLOCKED** — login ERP + capturas pendientes |
+| Reconciliación RPC 279/289 | **BLOCKED** |
+| Gate 01 transaccional | **NO AUTORIZADO** |
+
 ---
 
 ## 0. Reglas de negocio congeladas (heredadas 1.3)

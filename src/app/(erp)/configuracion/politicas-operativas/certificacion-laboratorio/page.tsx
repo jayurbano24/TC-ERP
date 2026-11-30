@@ -89,6 +89,7 @@ export default function LabCertificationPolicyPage() {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          expected_version: policy.version,
           general_obligation_enabled: policy.general_obligation_enabled,
           enforcement_mode: policy.enforcement_mode,
           effective_from: policy.effective_from,

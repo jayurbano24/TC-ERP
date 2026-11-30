@@ -67,6 +67,15 @@ describe('lab_gate_policy migración 294 (PostgreSQL aislado 54332)', () => {
     ).rejects.toThrow();
   });
 
+  it('migración 295: RPC admin_update_lab_gate_policy_tx presente', async () => {
+    const fn = await client.query<{ proname: string }>(`
+      SELECT proname FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'public' AND proname = 'admin_update_lab_gate_policy_tx'
+    `);
+    expect(fn.rowCount).toBe(1);
+  });
+
   it('RLS habilitado en tablas lab_gate_*', async () => {
     const rls = await client.query<{ relname: string; relrowsecurity: boolean }>(`
       SELECT c.relname, c.relrowsecurity

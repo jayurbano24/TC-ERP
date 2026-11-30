@@ -1,27 +1,36 @@
 /**
- * JWT real contra API Next + stack aislado.
- * Requiere: dev server en LAB_GATE_E2E_BASE_URL (p. ej. http://localhost:3000)
- * con NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54331 (misma instancia que ISOLATED_*).
+ * JWT real contra API Next + stack aislado (:3001).
+ * Ejecutar: npm run test:integration:lab-gate-jwt (vitest.isolated.config.ts).
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { Client } from 'pg';
 import { createClient } from '@supabase/supabase-js';
 import { assertIsolatedSupabaseMutationAllowed } from '@/shared/testing/isolatedSupabaseGuard';
 
-const BASE =
-  process.env.LAB_GATE_E2E_BASE_URL?.trim() ||
-  process.env.LOCAL_BASE_URL?.trim() ||
-  '';
+const BASE = process.env.LAB_GATE_E2E_BASE_URL?.trim() || '';
+const DB_URL =
+  process.env.ISOLATED_DATABASE_URL ?? 'postgresql://postgres:postgres@127.0.0.1:54332/postgres';
 
-describe('lab-gate-policy JWT aislado (sin dev server)', () => {
-  it('omite si no hay LAB_GATE_E2E_BASE_URL', () => {
-    if (BASE) return;
-    expect(BASE).toBe('');
-  });
-});
+async function seedProfileAndRole(userId: string, role: 'admin' | 'supervisor') {
+  const pg = new Client({ connectionString: DB_URL });
+  await pg.connect();
+  try {
+    await pg.query(
+      `INSERT INTO public.profiles (id, full_name, is_active) VALUES ($1, $2, true)
+       ON CONFLICT (id) DO NOTHING`,
+      [userId, `JWT ${role}`],
+    );
+    await pg.query(
+      `INSERT INTO public.user_roles (user_id, role) VALUES ($1, $2::public.app_role)
+       ON CONFLICT DO NOTHING`,
+      [userId, role],
+    );
+  } finally {
+    await pg.end();
+  }
+}
 
-const describeJwt = BASE ? describe : describe.skip;
-
-describeJwt('lab-gate-policy JWT aislado', () => {
+describe('lab-gate-policy JWT aislado', () => {
   const { url, serviceRoleKey } = assertIsolatedSupabaseMutationAllowed('lab_gate_policy jwt');
   const anon =
     process.env.ISOLATED_SUPABASE_ANON_KEY?.trim() ||
@@ -35,18 +44,15 @@ describeJwt('lab-gate-policy JWT aislado', () => {
   let supervisorToken: string;
 
   beforeAll(async () => {
+    expect(BASE).toMatch(/^http:\/\/(127\.0\.0\.1|localhost):/);
+
     const { data: adminUser, error: e1 } = await admin.auth.admin.createUser({
       email,
       password,
       email_confirm: true,
     });
     if (e1 || !adminUser.user) throw e1 ?? new Error('admin user');
-
-    const { error: roleErr } = await admin.from('user_roles').upsert({
-      user_id: adminUser.user.id,
-      role: 'admin',
-    });
-    if (roleErr) throw roleErr;
+    await seedProfileAndRole(adminUser.user.id, 'admin');
 
     const authClient = createClient(url, anon, { auth: { persistSession: false } });
     const { data: session, error: signErr } = await authClient.auth.signInWithPassword({
@@ -57,7 +63,7 @@ describeJwt('lab-gate-policy JWT aislado', () => {
     accessToken = session.session.access_token;
 
     const viewerEmail = `lab-gate-viewer-${Date.now()}@isolated.test`;
-    const { data: viewer } = await admin.auth.admin.createUser({
+    await admin.auth.admin.createUser({
       email: viewerEmail,
       password,
       email_confirm: true,
@@ -65,7 +71,7 @@ describeJwt('lab-gate-policy JWT aislado', () => {
     const vAuth = createClient(url, anon, { auth: { persistSession: false } });
     const { data: vSession } = await vAuth.auth.signInWithPassword({
       email: viewerEmail,
-      password: 'LabGate-JWT-2026!',
+      password,
     });
     viewerToken = vSession.session?.access_token ?? '';
 
@@ -75,12 +81,12 @@ describeJwt('lab-gate-policy JWT aislado', () => {
       password,
       email_confirm: true,
     });
-  if (supUser?.user) {
-    await admin.from('user_roles').upsert({ user_id: supUser.user.id, role: 'supervisor' });
-    const sAuth = createClient(url, anon, { auth: { persistSession: false } });
-    const { data: sSession } = await sAuth.auth.signInWithPassword({ email: supEmail, password });
-    supervisorToken = sSession.session?.access_token ?? '';
-  }
+    if (supUser?.user) {
+      await seedProfileAndRole(supUser.user.id, 'supervisor');
+      const sAuth = createClient(url, anon, { auth: { persistSession: false } });
+      const { data: sSession } = await sAuth.auth.signInWithPassword({ email: supEmail, password });
+      supervisorToken = sSession.session?.access_token ?? '';
+    }
   });
 
   it('GET sin auth → 401', async () => {
@@ -140,7 +146,10 @@ describeJwt('lab-gate-policy JWT aislado', () => {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        ...policy,
+        expected_version: policy.version as number,
+        general_obligation_enabled: policy.general_obligation_enabled,
+        enforcement_mode: policy.enforcement_mode,
+        effective_from: policy.effective_from,
         transactional_gate_authorized: true,
         change_reason: 'jwt manipulation test',
         technologies: (policy.technologies as { technology_id: string; enabled: boolean }[]).map(
@@ -157,5 +166,36 @@ describeJwt('lab-gate-policy JWT aislado', () => {
     });
     const body = (await after.json()) as { policy: { transactional_gate_authorized: boolean } };
     expect(body.policy.transactional_gate_authorized).toBe(false);
+  });
+
+  it('PUT con expected_version obsoleta → 400 VERSION_CONFLICT', async () => {
+    const getRes = await fetch(`${BASE}/api/v1/admin/lab-gate-policy`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    const { policy } = (await getRes.json()) as { policy: Record<string, unknown> };
+    const staleVersion = Math.max(1, Number(policy.version) - 1);
+    const res = await fetch(`${BASE}/api/v1/admin/lab-gate-policy`, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        expected_version: staleVersion,
+        general_obligation_enabled: false,
+        enforcement_mode: 'informational',
+        effective_from: policy.effective_from,
+        change_reason: 'jwt version conflict test',
+        technologies: (policy.technologies as { technology_id: string; enabled: boolean }[]).map(
+          (t) => ({ technology_id: t.technology_id, enabled: true }),
+        ),
+        operations: (policy.operations as { operation_code: string; block_when_mandatory: boolean }[]).map(
+          (o) => ({ operation_code: o.operation_code, block_when_mandatory: false }),
+        ),
+      }),
+    });
+    expect(res.status).toBe(400);
+    const err = (await res.json()) as { error?: string };
+    expect(err.error).toBe('VERSION_CONFLICT');
   });
 });

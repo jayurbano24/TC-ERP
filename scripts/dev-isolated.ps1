@@ -38,9 +38,26 @@ Remove-Item Env:VITE_SUPABASE_URL -ErrorAction SilentlyContinue
 
 & (Join-Path $PSScriptRoot 'assert-qa-isolated-env.ps1')
 
+$envFile = Join-Path $root '.env.isolated.qa'
+@"
+NEXT_PUBLIC_SUPABASE_URL=$api
+NEXT_PUBLIC_SUPABASE_ANON_KEY=$($status.ANON_KEY)
+SUPABASE_SERVICE_ROLE_KEY=$($status.SERVICE_ROLE_KEY)
+ISOLATED_SUPABASE_URL=$api
+ISOLATED_SUPABASE_ANON_KEY=$($status.ANON_KEY)
+ISOLATED_SUPABASE_SERVICE_ROLE_KEY=$($status.SERVICE_ROLE_KEY)
+NEXT_PUBLIC_TC_ERP_RUNTIME_PROFILE=isolated-qa
+NEXT_DIST_DIR=.next-isolated
+"@ | Set-Content -Encoding utf8 $envFile
+
 Write-Host "TC-ERP QA isolated → http://127.0.0.1:$port | Supabase $api | DB 127.0.0.1:54332 | dist .next-isolated"
 
 Push-Location $root
+if ($env:TC_ERP_QA_CLEAN -eq '1') {
+  Remove-Item -Recurse -Force (Join-Path $root '.next-isolated') -ErrorAction SilentlyContinue
+}
+$env:DOTENV_CONFIG_PATH = $envFile
+$env:DOTENV_CONFIG_OVERRIDE = 'true'
 npx next dev --webpack -p $port
 $code = $LASTEXITCODE
 Pop-Location

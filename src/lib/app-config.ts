@@ -1,8 +1,31 @@
-const supabaseProjectRef = process.env.NEXT_PUBLIC_SUPABASE_PROJECT_REF?.trim() ?? "";
+const runtimeProfile = process.env.NEXT_PUBLIC_TC_ERP_RUNTIME_PROFILE?.trim() ?? "";
+const isolatedSupabaseUrl = process.env.ISOLATED_SUPABASE_URL?.trim().replace(/\/$/, "") ?? "";
 const explicitSupabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() ?? "";
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ?? "";
-const supabaseUrl = explicitSupabaseUrl ||
-  (supabaseProjectRef ? `https://${supabaseProjectRef}.supabase.co` : "");
+const supabaseProjectRef = process.env.NEXT_PUBLIC_SUPABASE_PROJECT_REF?.trim() ?? "";
+
+function isRemoteCloudSupabaseUrl(url: string): boolean {
+  const u = url.toLowerCase();
+  if (!u) return false;
+  if (u.includes("127.0.0.1") || u.includes("localhost")) return false;
+  return u.includes(".supabase.co");
+}
+
+/** dev:isolated — evitar que .env.local productivo gane sobre stack 54331. */
+const useIsolatedStack =
+  runtimeProfile === "isolated-qa" ||
+  (isolatedSupabaseUrl.startsWith("http://127.0.0.1:") &&
+    isRemoteCloudSupabaseUrl(explicitSupabaseUrl));
+
+const supabaseAnonKey = useIsolatedStack
+  ? process.env.ISOLATED_SUPABASE_ANON_KEY?.trim() ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
+    ""
+  : process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ?? "";
+
+const supabaseUrl = useIsolatedStack && isolatedSupabaseUrl
+  ? isolatedSupabaseUrl
+  : explicitSupabaseUrl ||
+    (supabaseProjectRef ? `https://${supabaseProjectRef}.supabase.co` : "");
 
 export const appConfig = {
   supabase: {

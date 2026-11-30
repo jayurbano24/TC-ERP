@@ -3,6 +3,7 @@
  * npm run test:integration:lab-gate-policy (incluir en script o ejecutar vitest.pg)
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Client } from 'pg';
 import { createClient } from '@supabase/supabase-js';
 import { assertIsolatedSupabaseMutationAllowed } from '@/shared/testing/isolatedSupabaseGuard';
 import { LAB_GATE_CERTIFICATION_TECHNOLOGY_IDS } from '../domain/labGateTechnologyScope';
@@ -12,8 +13,9 @@ import {
   updateLabGatePolicy,
 } from '../application/labGatePolicyService';
 
-function buildValidUpdate(overrides: Record<string, unknown> = {}) {
+function buildValidUpdate(version: number, overrides: Record<string, unknown> = {}) {
   return {
+    expected_version: version,
     general_obligation_enabled: true,
     enforcement_mode: 'mandatory' as const,
     effective_from: '2026-11-29',
@@ -40,8 +42,13 @@ describe('lab_gate_policy persistencia (Supabase aislado)', () => {
     '';
   let actorId: string;
   let actorEmail: string;
+  let pg: Client;
 
   beforeAll(async () => {
+    pg = new Client({
+      connectionString: process.env.ISOLATED_DATABASE_URL ?? 'postgresql://postgres:postgres@127.0.0.1:54332/postgres',
+    });
+    await pg.connect();
     expect(url).toBe('http://127.0.0.1:54331');
     expect(url).not.toContain('gpvocfptmsskgfpacadl');
     actorEmail = `lab-gate-pg-${Date.now()}@isolated.test`;
@@ -53,14 +60,25 @@ describe('lab_gate_policy persistencia (Supabase aislado)', () => {
     });
     if (error || !data.user) throw error ?? new Error('createUser');
     actorId = data.user.id;
+    await pg.query(
+      `INSERT INTO public.profiles (id, full_name, is_active) VALUES ($1, 'Lab Gate QA', true)
+       ON CONFLICT (id) DO NOTHING`,
+      [actorId],
+    );
+    await pg.query(
+      `INSERT INTO public.user_roles (user_id, role) VALUES ($1, 'admin'::public.app_role)
+       ON CONFLICT DO NOTHING`,
+      [actorId],
+    );
   });
 
   afterAll(async () => {
+    const tearDto = await getLabGatePolicyForAdmin(admin);
     await updateLabGatePolicy(
       admin,
       actorId,
       'teardown',
-      buildValidUpdate({
+      buildValidUpdate(tearDto.version, {
         general_obligation_enabled: false,
         enforcement_mode: 'informational',
         change_reason: 'teardown integración',
@@ -74,6 +92,7 @@ describe('lab_gate_policy persistencia (Supabase aislado)', () => {
         })),
       }),
     );
+    await pg?.end().catch(() => undefined);
   });
 
   it('transactional_gate_authorized permanece false en lectura', async () => {
@@ -90,7 +109,7 @@ describe('lab_gate_policy persistencia (Supabase aislado)', () => {
     const before = await getLabGatePolicyForAdmin(admin);
     const v0 = before.version;
 
-    const r = await updateLabGatePolicy(admin, actorId, 'QA Admin', buildValidUpdate());
+    const r = await updateLabGatePolicy(admin, actorId, 'QA Admin', buildValidUpdate(v0));
     expect(r.ok).toBe(true);
     if (r.ok) expect(r.version).toBeGreaterThan(v0);
 
@@ -113,18 +132,24 @@ describe('lab_gate_policy persistencia (Supabase aislado)', () => {
   });
 
   it('rechaza fecha bajo mínimo y UUID no autorizado', async () => {
+    const cur = await getLabGatePolicyForAdmin(admin);
     const badDate = await updateLabGatePolicy(
       admin,
       actorId,
       'QA',
-      buildValidUpdate({ effective_from: '2025-01-01' }),
+      buildValidUpdate(cur.version, { effective_from: '2025-01-01' }),
     );
     expect(badDate.ok).toBe(false);
 
-    const techs = buildValidUpdate().technologies.map((t, i) =>
+    const techs = buildValidUpdate(cur.version).technologies.map((t, i) =>
       i === 0 ? { ...t, technology_id: '6b304962-e74c-4346-a767-3167f55812e1' } : t,
     );
-    const badTech = await updateLabGatePolicy(admin, actorId, 'QA', buildValidUpdate({ technologies: techs }));
+    const badTech = await updateLabGatePolicy(
+      admin,
+      actorId,
+      'QA',
+      buildValidUpdate(cur.version, { technologies: techs }),
+    );
     expect(badTech.ok).toBe(false);
   });
 
@@ -133,7 +158,7 @@ describe('lab_gate_policy persistencia (Supabase aislado)', () => {
     expect(dto.transactional_gate_authorized).toBe(false);
   });
 
-  it('JWT authenticated puede leer settings vía PostgREST', async () => {
+  it('JWT admin enum sí lee settings vía PostgREST (RLS 295)', async () => {
     if (!anonKey) return;
     const authClient = createClient(url, anonKey, { auth: { persistSession: false } });
     const { error: signErr } = await authClient.auth.signInWithPassword({
@@ -143,7 +168,7 @@ describe('lab_gate_policy persistencia (Supabase aislado)', () => {
     expect(signErr).toBeFalsy();
     const { data, error } = await authClient.from('lab_gate_settings').select('version, is_active').limit(1);
     expect(error).toBeFalsy();
-    expect(data?.length).toBeGreaterThan(0);
+    expect(data?.length ?? 0).toBeGreaterThan(0);
   });
 
   it('solo una versión activa tras múltiples actualizaciones', async () => {

@@ -12,6 +12,7 @@ import { listLabGatePolicyAudit, loadActiveLabGateRuntimePolicy } from '../infra
 const MIN_ADMIN_EFFECTIVE_FROM = readLabGateEffectiveFromDate();
 
 const UpdateBody = z.object({
+  expected_version: z.number().int().positive(),
   general_obligation_enabled: z.boolean(),
   enforcement_mode: z.enum(['informational', 'mandatory']),
   effective_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -61,6 +62,8 @@ const OP_LABELS: Record<LabGateOperationCode, string> = {
   'WORKSHOP:CONTROL DE CALIDAD COMPLETADO': 'Completar control de calidad',
 };
 
+type TxRpcRow = { ok: boolean; new_version: number | null; error_code: string | null };
+
 export async function getLabGatePolicyForAdmin(supabase: SupabaseClient): Promise<LabGatePolicyDto> {
   const runtime = await loadActiveLabGateRuntimePolicy(supabase);
   const technologies = Object.values(LAB_GATE_CERTIFICATION_TECHNOLOGY_IDS).map((id) => ({
@@ -109,112 +112,37 @@ export async function updateLabGatePolicy(
     return { ok: false, error: 'EFFECTIVE_FROM_BEFORE_MINIMUM' };
   }
 
-  const { data: current } = await admin
-    .from('lab_gate_settings')
-    .select('*')
-    .eq('is_active', true)
-    .maybeSingle();
-
-  const newVersion = current ? Number(current.version) + 1 : 1;
-
-  const transactionalGateAuthorized = current
-    ? Boolean(current.transactional_gate_authorized)
-    : false;
-
-  if (current) {
-    await admin.from('lab_gate_settings').update({ is_active: false }).eq('id', current.id);
-  }
-
-  const snapshot = {
-    general_obligation_enabled: parsed.data.general_obligation_enabled,
-    enforcement_mode: parsed.data.enforcement_mode,
-    effective_from: parsed.data.effective_from,
-    transactional_gate_authorized: transactionalGateAuthorized,
-    technologies: parsed.data.technologies,
-    operations: parsed.data.operations,
-  };
-
-  const { data: inserted, error: insErr } = await admin
-    .from('lab_gate_settings')
-    .insert({
-      version: newVersion,
-      is_active: true,
-      general_obligation_enabled: parsed.data.general_obligation_enabled,
-      enforcement_mode: parsed.data.enforcement_mode,
-      effective_from: parsed.data.effective_from,
-      transactional_gate_authorized: transactionalGateAuthorized,
-      created_by: userId,
-      created_by_name: userName,
-      change_reason: parsed.data.change_reason,
-    })
-    .select('id')
-    .single();
-
-  if (insErr || !inserted) {
-    if (current) {
-      await admin.from('lab_gate_settings').update({ is_active: true }).eq('id', current.id);
-    }
-    return { ok: false, error: insErr?.message ?? 'INSERT_FAILED' };
-  }
-
-  const settingsId = inserted.id;
-
-  async function compensateAfterPartialWrite(reason: string): Promise<{ ok: false; error: string }> {
-    await admin.from('lab_gate_technology_policies').delete().eq('settings_id', settingsId);
-    await admin.from('lab_gate_operation_policies').delete().eq('settings_id', settingsId);
-    await admin.from('lab_gate_policy_audit').delete().eq('settings_id', settingsId);
-    await admin.from('lab_gate_settings').delete().eq('id', settingsId);
-    if (current) {
-      await admin.from('lab_gate_settings').update({ is_active: true }).eq('id', current.id);
-    }
-    return { ok: false, error: reason };
-  }
-
-  const { error: techErr } = await admin.from('lab_gate_technology_policies').insert(
-    parsed.data.technologies.map((t) => ({
-      settings_id: settingsId,
-      technology_id: t.technology_id,
-      enabled: t.enabled,
-    })),
-  );
-  if (techErr) {
-    return compensateAfterPartialWrite(techErr.message);
-  }
-
-  const { error: opErr } = await admin.from('lab_gate_operation_policies').insert(
-    parsed.data.operations.map((o) => ({
-      settings_id: settingsId,
-      operation_code: o.operation_code,
-      block_when_mandatory: o.block_when_mandatory,
-    })),
-  );
-  if (opErr) {
-    return compensateAfterPartialWrite(opErr.message);
-  }
-
-  const { error: auditErr } = await admin.from('lab_gate_policy_audit').insert({
-    settings_id: settingsId,
-    version: newVersion,
-    actor_id: userId,
-    actor_name: userName,
-    action: 'UPDATE',
-    change_reason: parsed.data.change_reason,
-    previous_snapshot: current ? { version: current.version, ...current } : null,
-    new_snapshot: snapshot,
+  const { data, error } = await admin.rpc('admin_update_lab_gate_policy_tx', {
+    p_expected_version: parsed.data.expected_version,
+    p_actor_id: userId,
+    p_actor_name: userName,
+    p_general_obligation_enabled: parsed.data.general_obligation_enabled,
+    p_enforcement_mode: parsed.data.enforcement_mode,
+    p_effective_from: parsed.data.effective_from,
+    p_change_reason: parsed.data.change_reason,
+    p_technologies: parsed.data.technologies,
+    p_operations: parsed.data.operations,
   });
-  if (auditErr) {
-    return compensateAfterPartialWrite(auditErr.message);
+
+  if (error) {
+    if (error.message.includes('ACTIVE_VERSION_COUNT_INVALID')) {
+      return { ok: false, error: 'ACTIVE_VERSION_COUNT_INVALID' };
+    }
+    return { ok: false, error: error.message };
   }
 
-  const { count: activeCount, error: countErr } = await admin
-    .from('lab_gate_settings')
-    .select('id', { count: 'exact', head: true })
-    .eq('is_active', true);
-  if (countErr || activeCount !== 1) {
-    return compensateAfterPartialWrite(countErr?.message ?? 'ACTIVE_VERSION_COUNT_INVALID');
+  const row = (Array.isArray(data) ? data[0] : data) as TxRpcRow | undefined;
+  if (!row) {
+    return { ok: false, error: 'RPC_EMPTY_RESULT' };
+  }
+  if (!row.ok) {
+    return { ok: false, error: row.error_code ?? 'UPDATE_FAILED' };
+  }
+  if (row.new_version == null) {
+    return { ok: false, error: 'UPDATE_FAILED' };
   }
 
-  return { ok: true, version: newVersion };
+  return { ok: true, version: row.new_version };
 }
 
 export { listLabGatePolicyAudit, loadActiveLabGateRuntimePolicy };

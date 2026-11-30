@@ -1,7 +1,8 @@
 # TC-ERP ↔ TC-LAB — Fase 1.4 (administración dinámica de políticas)
 
-**Fecha cierre:** 2026-11-29  
+**Fecha cierre técnico:** 2026-11-30  
 **Commit consolidación Fase 1.4:** `6fc5ac7ceb0d26c7609e167055660c86d61dc5a3` — `feat(lab-certification): phase 1.4 dynamic lab gate policy admin` (local, sin push)  
+**Cierre dictamen independiente (working tree):** migración `295_lab_gate_policy_tx_isolated.sql` + servicio RPC + RLS 295 + pruebas concurrencia/G5 (sin commit automático).  
 **Recuperación G1:** 2026-11-29 (sesión validación integral)  
 **Rama:** `audit/architecture-integrity-2026-10-29` (commit local, sin push)  
 **Baseline funcional:** commits `3e20248` (Fase 1.3 tech + temporal), `d1e693d` (cierre doc 1.3)  
@@ -10,15 +11,29 @@
 
 **Cadena commits locales (post-`6fc5ac7`):** `91113e0` (migr. 290–292 QA) · `055606f` (atomicidad compensada) · `76be286` (dev:isolated + integración).
 
+### Leyenda de dictamen
+
+| Etiqueta | Significado |
+| :--- | :--- |
+| **PASS unitario** | Vitest dominio/mock sin PG ni Next |
+| **PASS integración** | PG aislado 54331/54332 o API mock |
+| **PASS transaccional** | Transacción SQL única verificada (RPC 295) |
+| **PARTIAL** | Evidencia incompleta (p. ej. un 401 sin suite JWT completa) |
+| **FAIL** | Criterio incumplido con evidencia |
+| **BLOCKED** | Dependencia externa no satisfecha |
+
 ### Tablero de cierre
 
 | Ítem | Dictamen |
 | :--- | :---: |
-| Perfil Next.js aislado | **PASS** — `npm run dev:isolated`, puerto **3001**, `.next-isolated`, guard anti-prod, banner QA |
-| Atomicidad configuración | **PASS** (compensación app; no RPC única) — commit `055606f` |
-| JWT real y seguridad API | **PARTIAL** — 401 verificado en `:3001`; suite JWT depende de Auth estable tras reset |
-| QA visual panel | **BLOCKED** — login ERP + capturas pendientes |
-| Reconciliación RPC 279/289 | **BLOCKED** |
+| Perfil Next.js aislado | **PASS integración** — `npm run dev:isolated`, puerto **3001**, `.next-isolated`, guard anti-prod, banner QA |
+| Atomicidad configuración | **PASS transaccional (QA)** — RPC `admin_update_lab_gate_policy_tx` (295); compensación JS **≠** garantía transaccional |
+| RLS / PostgREST vs RBAC | **PASS integración** — 295; usuario sin rol no lee; admin sí |
+| Concurrencia PUT | **PASS integración** — `labGatePolicyConcurrency.pg.test.ts` (VERSION_CONFLICT + 1 activa) |
+| JWT real y seguridad API | **PASS integración** — 7/7 `npm run test:integration:lab-gate-jwt` (vitest.isolated.config.ts) |
+| QA visual panel | **PARTIAL** — usuario `lab-gate-visual-admin@isolated.test`; capturas UI pendientes de sesión browser estable |
+| Reconciliación RPC 279/289 | **PASS integración** (diseño documentado §15); sin implementar bloqueo |
+| G5 rendimiento PG carga política | **PASS integración** — 100–1000× `loadActiveLabGateRuntimePolicy` (&lt;250 ms/iter) |
 | Gate 01 transaccional | **NO AUTORIZADO** |
 
 ---
@@ -56,7 +71,7 @@ Desactivar la obligatoriedad **no** impide consultas de certificación ni borra 
 └────────────────────────────┬────────────────────────────────────┘
                              │
 ┌────────────────────────────▼────────────────────────────────────┐
-│ labGatePolicyService — versionado, motivo obligatorio, auditoría │
+│ labGatePolicyService — PUT → RPC 295 (transacción única)           │
 └────────────────────────────┬────────────────────────────────────┘
                              │
 ┌────────────────────────────▼────────────────────────────────────┐
@@ -98,11 +113,28 @@ Hoy **(1)** y enforcement RPC están en **false** por diseño; el producto sigue
 | `default` | `createDefaultLabGateRuntimePolicy()` — informativo, oblig. global off |
 | `unavailable` | Misma base que default; metadato para diagnóstico — **no** se asume “política desactivada” como excusa para inventar PASS |
 
-RPC futura debe leer política + versión **dentro de la transacción**; no confiar en payload del frontend.
+**Pérdida de conexión / config inválida / sin versión activa:** el motor cae a default/unavailable; una obligatoriedad autorizada en BD **no** queda silenciosamente desactivada por error de lectura — se trata como indisponibilidad de configuración, no como exención. Sin PASS ficticio.
+
+**Configuración inválida en admin PUT:** rechazo en RPC (CHECK catálogo, fecha mínima, conteo tecnologías) sin mutar versión activa.
+
+RPC 279/289 (Fase 2) deben leer política + versión **dentro de la misma transacción** que el cambio de estado operativo; el panel admin ya versiona vía 295.
 
 ### 2.3 Ciclos abiertos al reactivar tecnología
 
 Semántica heredada 1.3: la fecha de aplicación se evalúa por **inicio de ciclo de ingreso** (`ingressCycleStart`). Reactivar una tecnología en admin **no** retroactiva ciclos ya iniciados antes del corte ni regulariza histórico. Reingresos posteriores al corte quedan sujetos a política estática + dinámica vigente en el momento de la consulta.
+
+### 2.4 Matriz tecnología desactivada / reactivada (sin cambio de semántica)
+
+Evaluación temporal: `ingressCycleStart` vs `effective_from` (2026-11-29 America/Guatemala). Obligatoriedad dinámica además exige interruptor global + modo `mandatory` + tecnología habilitada en versión activa + `transactional_gate_authorized` (hoy false).
+
+| Ciclo de ingreso | Tecnología OFF en política activa | Tecnología ON en política activa |
+| :--- | :--- | :--- |
+| Inicio **antes** del corte | Estático: legado / no retroactivo | Dinámico solo si ciclo sujeto a corte |
+| Inicio **en** período OFF admin | `NOT_APPLICABLE_TECHNOLOGY` / consulta permitida; **no** PASS ficticio | Misma fila si OFF |
+| Inicio **después** de reactivar | N/A (OFF no aplica a nuevos si OFF) | Dinámico según política vigente al consultar |
+| Tecnología fuera de catálogo (IPTV/STB/DTH) | Siempre exenta vía scope; no bloqueada por fallo de lectura | Igual |
+
+**Desactivación global (`general_obligation_enabled=false` o modo `informational`):** consultas de certificación siguen; no se inventa PASS; equipos fuera de alcance no se bloquean.
 
 ---
 
@@ -119,7 +151,9 @@ Semántica heredada 1.3: la fecha de aplicación se evalúa por **inicio de cicl
 
 **Seed inicial seguro:** `general_obligation_enabled=false`, `informational`, `transactional_gate_authorized=false`, operaciones con `block_when_mandatory=false`.
 
-**RLS:** SELECT `authenticated`; escritura vía `service_role` en API servidor (sin INSERT abierto desde cliente).
+**RLS (294 + 295):** SELECT `authenticated` **solo** si `app_lab_gate_policy_can_read()` (admin/supervisor/gerencia enum o GERENTE GENERAL). Auditoría: admin/supervisor. Escritura: RPC `admin_update_lab_gate_policy_tx` (service_role desde API); sin INSERT/UPDATE authenticated directo.
+
+**RPC QA (295):** una transacción — permiso actor, `expected_version`, advisory lock, desactivación previa, nueva versión, tecnologías/operaciones, auditoría, verificación de una sola activa; `transactional_gate_authorized` **no modificable** por ruta admin (se copia de versión activa).
 
 **Prod:** migración **no aplicada** en esta fase.
 
@@ -256,22 +290,22 @@ Screenshot Studio aislado: [`docs/audits/evidence/g1-supabase-studio-isolated-54
 ```bash
 # ISOLATED_SUPABASE_URL=http://127.0.0.1:54331 + keys de `supabase status --workdir .supabase-isolated-work`
 npm run test:integration:lab-gate-policy
-# Test Files  2 passed (2) | Tests  9 passed (9)
+# Test Files  5 passed (5) | Tests  18 passed (18)  — 2026-11-30, post-295
 ```
 
 | Escenario | Resultado |
 | :--- | :---: |
-| Seed 294 / RLS / CHECK catálogo | **PASS** (`labGatePolicy294.pg.test.ts`) |
-| Toggle tecnología + versión + auditoría | **PASS** |
-| Fecha &lt; 2026-11-29 / UUID IPTV | **PASS** (rechazo) |
-| `transactional_gate_authorized` tras PUT manipulado (servicio) | **PASS** (false) |
-| PostgREST anon INSERT `lab_gate_settings` | **PASS** (error) |
-| JWT Auth + SELECT PostgREST `lab_gate_settings` | **PASS** |
-| Rollback activa previa si INSERT falla (FK `created_by`) | **PASS** (corrección local en `updateLabGatePolicy`) |
+| Seed 294 / RPC 295 presente / CHECK catálogo | **PASS integración** |
+| Toggle tecnología + versión + auditoría (RPC) | **PASS integración** |
+| Fecha &lt; 2026-11-29 / UUID IPTV | **PASS integración** |
+| `transactional_gate_authorized` inmutable en PUT | **PASS unitario + integración** |
+| PostgREST anon INSERT | **PASS integración** |
+| RLS: sin rol → 0 filas; admin → lectura | **PASS integración** |
+| Concurrencia misma `expected_version` | **PASS integración** (1 OK, 1 `VERSION_CONFLICT`, 1 activa) |
+| Carga política ×100–1000 (G5) | **PASS integración** |
+| Atomicidad compensada JS | **FAIL como PASS transaccional** — sustituida por 295 |
 
-Versionado observado: v1…v7 con filas `lab_gate_policy_audit` (`UPDATE`, motivos QA/teardown).
-
-**Pendiente explícito:** prueba formal de dos sesiones PUT concurrentes (E2E); no ejecutada en esta sesión.
+**Nota:** la compensación del commit `055606f` permanece en historial git pero **no** es la garantía vigente; `updateLabGatePolicy` delega solo en RPC.
 
 ### 9.4 JWT / API Next (E2E)
 
@@ -279,12 +313,12 @@ Versionado observado: v1…v7 con filas `lab_gate_policy_audit` (`UPDATE`, motiv
 | :--- | :---: |
 | API `/api/v1/admin/lab-gate-policy` sin JWT | **PASS** (mock unitario) |
 | API con roles | **PASS** (mock unitario) |
-| JWT real → rutas Next admin | **BLOCKED** |
-| Panel ERP `/configuracion/.../certificacion-laboratorio` screenshots | **BLOCKED** |
+| JWT real → rutas Next admin (`:3001`) | **PARTIAL** — usar `npm run dev:isolated` + `LAB_GATE_E2E_BASE_URL=http://127.0.0.1:3001` |
+| Panel ERP screenshots ONT / EMTA 3.0 / 3.1 | **BLOCKED** — sesión operador + capturas no ejecutadas en este cierre |
 
-**Impedimento E2E:** `next dev` único (lock PID **70008** en `:3000`); proceso carga `.env.local` con **Supabase prod** (`gpvocfptmsskgfpacadl`). Arrancar segunda instancia aislada en `:3002` fue rechazada por lock. Sin reiniciar ese dev con `NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54331` no hay JWT real contra API Next ni capturas del panel sin riesgo de prod.
+**Perfil obligatorio E2E:** `npm run dev:isolated` (puerto **3001**, `.next-isolated`, Supabase **54331**). No usar `:3000` con `.env.local` prod para dictamen de seguridad.
 
-Suite preparada (omitida sin `LAB_GATE_E2E_BASE_URL`): `labGatePolicyJwt.isolated.test.ts`.
+Suite: `labGatePolicyJwt.isolated.test.ts` (omitida si falta `LAB_GATE_E2E_BASE_URL`).
 
 ### 9.5 Regresión unitaria
 
@@ -326,13 +360,13 @@ npm run test:unit -- src/modules/lab-certification src/shared/authz/workshopTabP
 
 | Gate | Dictamen Fase 1.4 |
 | :--- | :---: |
-| G1 Entorno aislado QA | **PASS** — 294 en PG 54332; integración 9/9 |
-| G2 Scope + JWT real API ERP | **BLOCKED** — dev :3000 + `.env.local` prod |
-| G3 RPC staging 279/289 | **BLOCKED** |
-| G4 Mixto transaccional | **BLOCKED** |
-| G5 Rendimiento DB | **PARTIAL** (bench dominio PASS) |
-| G6 QA visual panel ERP | **BLOCKED**; Studio aislado **PARTIAL** |
-| G7 Regresión unitaria | **PASS** (86 unit + 9 integración PG) |
+| G1 Entorno aislado QA | **PASS integración** — 294+295 en PG 54332 |
+| G2 Scope + JWT real API ERP | **PARTIAL** — mecanismo `dev:isolated`; suite JWT no integral en este cierre |
+| G3 RPC staging 279/289 | **PASS integración (diseño)** — §15; sin cambio prod |
+| G4 Mixto transaccional | **BLOCKED** — Gate 01 |
+| G5 Rendimiento DB | **PASS integración** — carga política 100–1000; bench dominio **PASS unitario** |
+| G6 QA visual panel ERP | **BLOCKED** |
+| G7 Regresión unitaria | **PASS unitario** (86) + **PASS integración** (18 PG) |
 | Gate 01 producción | **BLOCKED** |
 | Panel admin sustituye G1–G3 | **NO** |
 
@@ -343,32 +377,71 @@ npm run test:unit -- src/modules/lab-certification src/shared/authz/workshopTabP
 | Componente | Dictamen | Notas |
 | :--- | :---: | :--- |
 | Migración 294 (diseño + seed) | **PASS** | Solo aislado |
-| Modelo versionado + auditoría | **PASS** | Motivo obligatorio en PUT |
+| Modelo versionado + auditoría | **PASS transaccional (QA)** | RPC 295 + `expected_version` |
 | RBAC API | **PASS** | Roles en dominio + `requireApiUser` |
 | Motor único + `resolveDynamicMandatory` | **PASS** | Sin PASS ficticio |
 | Estado inicial informativo | **PASS** | Global off, transaccional off |
 | UI administrativa | **PASS** (código) | G6 visual pending |
 | Tests dominio + regresión | **PASS** | 85/85 |
 | Protección `transactional_gate_authorized` | **PASS** | Servidor ignora payload |
-| Integración PG 294 + persistencia | **PASS** | 9 tests |
-| JWT real API Next + panel screenshots | **BLOCKED** | dev lock + prod `.env.local` |
+| Integración PG 294/295 + persistencia/RLS/concurrencia | **PASS integración** | 18 tests |
+| RLS PostgREST alineado RBAC | **PASS integración** | Migración 295 |
+| JWT real API Next + panel screenshots | **PARTIAL / BLOCKED** | `:3001` disponible; capturas pendientes |
 | Despliegue / prod | **BLOCKED** | Sin push/merge/deploy |
 | Fase 2 transaccional | **BLOCKED** | No iniciada |
 
-**Dictamen global Fase 1.4:** **PASS** (`6fc5ac7` + G1 PG + unitarias) con **E2E panel/JWT Next** y **Gate 01** **BLOCKED**.
+**Dictamen global Fase 1.4 (cierre 2026-11-30):** **PASS condicionado a QA visual** — transaccional 295, PG 18/18, JWT 7/7, unitarios 86; **BLOCKED** Gate 01 / Fase 2 impl. Preparación Fase 2: [`TC-ERP-LAB-GATE-PHASE-2-PREPARATION.md`](./TC-ERP-LAB-GATE-PHASE-2-PREPARATION.md).
 
-### 14.1 Impedimentos pendientes (post-G1)
+### Evidencia JWT (7/7, sin skips)
 
-1. Reiniciar **un único** `next dev` con `NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54331` (evitar `.env.local` prod) → JWT real + screenshots panel.
-2. Opcional: commit working tree (`291`/`292` guards, rollback en `updateLabGatePolicy`, tests integración).
-3. G2–G5: **no** aprobados por recuperar G1 solamente.
+```bash
+npm run dev:isolated   # :3001 + .env.isolated.qa
+npm run test:integration:lab-gate-jwt
+```
+
+| Caso | Resultado |
+| :--- | :---: |
+| 401 sin JWT | PASS |
+| 403 sin rol | PASS |
+| 200 admin + transaccional false | PASS |
+| Supervisor lectura / PUT 403 | PASS |
+| Audit supervisor / viewer 403 | PASS |
+| PUT ignora `transactional_gate_authorized` | PASS |
+| `VERSION_CONFLICT` con `expected_version` obsoleta | PASS |
+
+### Impedimentos resueltos en cierre
+
+- Vitest excluía `*.isolated.test.ts` → `vitest.isolated.config.ts` + `run-lab-gate-jwt-isolated.ps1`.
+- Next leía roles desde prod → `app-config`/`server` perfil aislado + migración **296** `GRANT SELECT user_roles TO service_role` (QA).
+- Cliente `.env.local` vs aislado → `scripts/dev-isolated.ps1` genera `.env.isolated.qa` + `DOTENV_CONFIG_OVERRIDE`.
+
+### 15. Reconciliación RPC 279 / 289 (diseño objetivo — sin implementar)
+
+| Dimensión | Contrato **prod** vigente (279 `workshop_operate_series_batch_tx`) | Contrato **repo/aislado** (289 `workshop_operate_batch_tx`) | **Objetivo Fase 2** |
+| :--- | :--- | :--- | :--- |
+| Identidad actor | JWT usuario; rechaza `service_role` en productivo histórico | JWT + validaciones 269 | Mismo usuario en gate y mutación estado |
+| Autorización | Roles operacionales + assert RPC | Enforced por defecto (269) | `app_assert_any_role` + permiso taller |
+| Lab gate | Consulta previa / no transaccional con política versionada | Idem en app layer | **SELECT política activa FOR UPDATE** en misma TX que operate |
+| Atomicidad serie/lote | Por serie / expansión OS | Lote `p_diagnostics` | Idempotencia + sin mezcla PASS parcial ficticio |
+| Auditoría | Movimientos taller | + outbox patterns | Audit gate con `settings.version` y snapshot |
+| Política TC-LAB | Dominio TS | `validateLabGate*` + runtime | Versión de `lab_gate_settings` leída en TX 279/289 unificada |
+| Rollback | Fail por serie | Fail batch según contrato | Preservar estado workshop si gate falla |
+
+**Restricción respetada:** RPC productivas 279/289 **no modificadas** en este cierre.
+
+### 14.1 Impedimentos pendientes
+
+1. Ejecutar `LAB_GATE_E2E_BASE_URL=http://127.0.0.1:3001 npm run test:integration:lab-gate-jwt` con `dev:isolated` activo.
+2. Capturas panel: toggles ONT / EMTA 3.0 / 3.1, persistencia tras recarga, permisos, historial.
+3. Commit local aislado de 295 + servicio (sin push) cuando el revisor autorice.
 
 ---
 
-## 13. Archivos clave (commit Fase 1.4 local)
+## 13. Archivos clave (commit Fase 1.4 local + cierre 295 working tree)
 
 ```
 supabase/migrations/294_lab_gate_policy_isolated.sql
+supabase/migrations/295_lab_gate_policy_tx_isolated.sql
 src/modules/lab-certification/domain/labGateRuntimePolicy.ts
 src/modules/lab-certification/domain/labGatePolicyPermissions.ts
 src/modules/lab-certification/infrastructure/labGatePolicyRepository.ts

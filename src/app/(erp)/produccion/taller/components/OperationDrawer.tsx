@@ -26,6 +26,10 @@ import {
   WORKSHOP_DIAGNOSTIC_OUTCOME_LABELS,
   type WorkshopDiagnosticOutcome,
 } from '@/modules/workshop/shared/workshopDiagnosticRepairPolicy';
+import { LabCertificationStatus } from '@/modules/lab-certification/components/LabCertificationStatus';
+import { LabCertificationBatchStatus } from '@/modules/lab-certification/components/LabCertificationBatchStatus';
+import type { LabBatchSummary } from '@/modules/lab-certification/application/validateLabGateBatch';
+import type { LabValidationResult } from '@/modules/lab-certification/domain/lab-certification.types';
 
 type PrediagnosticoCatalogItem = { id: string; name: string; kind?: string };
 type PrediagnosticoSnapshot = {
@@ -348,6 +352,144 @@ export const OperationDrawer = memo(function OperationDrawer({
   const [prediagnosticoLoading, setPrediagnosticoLoading] = useState(false);
   const [prediagnosticoMissing, setPrediagnosticoMissing] = useState(false);
   const [showPrediagnosticoDetail, setShowPrediagnosticoDetail] = useState(false);
+  const [labCertification, setLabCertification] = useState<LabValidationResult | null>(null);
+  const [labCertificationLoading, setLabCertificationLoading] = useState(false);
+  const [labCertificationError, setLabCertificationError] = useState<string | null>(null);
+  const [labBatch, setLabBatch] = useState<LabBatchSummary | null>(null);
+  const [labBatchLoading, setLabBatchLoading] = useState(false);
+  const [labBatchError, setLabBatchError] = useState<string | null>(null);
+
+  const refreshLabCertification = useMemo(() => {
+    return () => {
+      const target = Array.isArray(selectedForOperation) ? null : selectedForOperation;
+      const seriesId = String(
+        target?.seriesId || target?.all_dbIds?.[0] || '',
+      ).trim();
+      if (!seriesId || activeTab !== 'diagnostico') return;
+      setLabCertificationLoading(true);
+      setLabCertificationError(null);
+      const params = new URLSearchParams({
+        seriesId,
+        gate: 'INITIAL_DIAGNOSTIC',
+      });
+      void apiFetch(`/api/v1/workshop/lab-certification?${params}`)
+        .then(async (res) => {
+          const data = (await res.json().catch(() => ({}))) as LabValidationResult & {
+            error?: string;
+          };
+          if (!res.ok) throw new Error(data?.error || 'No se pudo consultar TC-LAB');
+          setLabCertification(data);
+        })
+        .catch((err) => {
+          setLabCertification(null);
+          setLabCertificationError(err instanceof Error ? err.message : 'Error de comunicación con TC-LAB');
+        })
+        .finally(() => setLabCertificationLoading(false));
+    };
+  }, [activeTab, selectedForOperation]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const target = Array.isArray(selectedForOperation) ? null : selectedForOperation;
+    const seriesId = String(target?.seriesId || target?.all_dbIds?.[0] || '').trim();
+    if (!seriesId || activeTab !== 'diagnostico') {
+      setLabCertification(null);
+      setLabCertificationError(null);
+      setLabCertificationLoading(false);
+      return;
+    }
+    setLabCertificationLoading(true);
+    setLabCertificationError(null);
+    const params = new URLSearchParams({ seriesId, gate: 'INITIAL_DIAGNOSTIC' });
+    void apiFetch(`/api/v1/workshop/lab-certification?${params}`)
+      .then(async (res) => {
+        const data = (await res.json().catch(() => ({}))) as LabValidationResult & { error?: string };
+        if (!res.ok) throw new Error(data?.error || 'No se pudo consultar TC-LAB');
+        if (!cancelled) setLabCertification(data);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setLabCertification(null);
+          setLabCertificationError(
+            err instanceof Error ? err.message : 'Error de comunicación con TC-LAB',
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLabCertificationLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, selectedForOperation]);
+
+  const refreshLabBatch = useMemo(() => {
+    return () => {
+      if (!Array.isArray(selectedForOperation) || activeTab !== 'diagnostico') return;
+      const seriesIds = selectedForOperation
+        .map((item) => String(item.seriesId || item.all_dbIds?.[0] || '').trim())
+        .filter(Boolean);
+      if (seriesIds.length === 0) return;
+      setLabBatchLoading(true);
+      setLabBatchError(null);
+      void apiFetch('/api/v1/workshop/lab-certification/batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ series_ids: seriesIds, gate: 'INITIAL_DIAGNOSTIC' }),
+      })
+        .then(async (res) => {
+          const data = (await res.json().catch(() => ({}))) as LabBatchSummary & { error?: string };
+          if (!res.ok) throw new Error(data?.error || 'No se pudo consultar TC-LAB');
+          setLabBatch(data);
+        })
+        .catch((err) => {
+          setLabBatch(null);
+          setLabBatchError(err instanceof Error ? err.message : 'Error de comunicación con TC-LAB');
+        })
+        .finally(() => setLabBatchLoading(false));
+    };
+  }, [activeTab, selectedForOperation]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!Array.isArray(selectedForOperation) || activeTab !== 'diagnostico') {
+      setLabBatch(null);
+      setLabBatchError(null);
+      setLabBatchLoading(false);
+      return;
+    }
+    const seriesIds = selectedForOperation
+      .map((item) => String(item.seriesId || item.all_dbIds?.[0] || '').trim())
+      .filter(Boolean);
+    if (seriesIds.length === 0) {
+      setLabBatch(null);
+      return;
+    }
+    setLabBatchLoading(true);
+    setLabBatchError(null);
+    void apiFetch('/api/v1/workshop/lab-certification/batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ series_ids: seriesIds, gate: 'INITIAL_DIAGNOSTIC' }),
+    })
+      .then(async (res) => {
+        const data = (await res.json().catch(() => ({}))) as LabBatchSummary & { error?: string };
+        if (!res.ok) throw new Error(data?.error || 'No se pudo consultar TC-LAB');
+        if (!cancelled) setLabBatch(data);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setLabBatch(null);
+          setLabBatchError(err instanceof Error ? err.message : 'Error de comunicación con TC-LAB');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLabBatchLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, selectedForOperation]);
 
   useEffect(() => {
     let cancelled = false;
@@ -892,6 +1034,24 @@ export const OperationDrawer = memo(function OperationDrawer({
                     </p>
                   )}
                 </div>
+              ) : null}
+
+              {activeTab === 'diagnostico' && !Array.isArray(selectedForOperation) ? (
+                <LabCertificationStatus
+                  loading={labCertificationLoading}
+                  error={labCertificationError}
+                  result={labCertification}
+                  onRefresh={refreshLabCertification}
+                />
+              ) : null}
+
+              {activeTab === 'diagnostico' && Array.isArray(selectedForOperation) ? (
+                <LabCertificationBatchStatus
+                  loading={labBatchLoading}
+                  error={labBatchError}
+                  summary={labBatch}
+                  onRefresh={refreshLabBatch}
+                />
               ) : null}
 
               {/* 2. CLASIFICACIÓN COSMÉTICA */}

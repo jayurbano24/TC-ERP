@@ -1,7 +1,8 @@
 # TC-ERP ↔ TC-LAB — Fase 1.4 (administración dinámica de políticas)
 
 **Fecha cierre:** 2026-11-29  
-**Commit consolidación Fase 1.4:** `git log -1 --oneline` en rama `audit/architecture-integrity-2026-10-29` — mensaje `feat(lab-certification): phase 1.4 dynamic lab gate policy admin` (SHA informado en cierre de consolidación; sin push)  
+**Commit consolidación Fase 1.4:** `6fc5ac7ceb0d26c7609e167055660c86d61dc5a3` — `feat(lab-certification): phase 1.4 dynamic lab gate policy admin` (local, sin push)  
+**Recuperación G1:** 2026-11-29 (sesión validación integral)  
 **Rama:** `audit/architecture-integrity-2026-10-29` (commit local, sin push)  
 **Baseline funcional:** commits `3e20248` (Fase 1.3 tech + temporal), `d1e693d` (cierre doc 1.3)  
 **Precedente auditoría:** [`TC-ERP-LAB-DIAGNOSTIC-GATE-PHASE-1.3.md`](./TC-ERP-LAB-DIAGNOSTIC-GATE-PHASE-1.3.md)  
@@ -207,24 +208,79 @@ Incluye:
 - `labGateTemporalPolicy.test.ts`, `labGateMandatoryMatrix.test.ts` (15), batch, bench.
 - Regresión `workshopTabPermissions.test.ts` (6).
 
-### 9.2 Integración PostgreSQL 294 (G1)
+### 9.2 Entorno aislado verificado (G1 — recuperado)
 
-| Ítem | Resultado |
+| Verificación | Evidencia |
+| :--- | :--- |
+| Docker | Client/Server 29.2.0, Desktop 4.59.0; WSL `docker-desktop` disponible |
+| Identidad stack | `assert-isolated-supabase-target.ps1` → `tc-erp-isolated-verify`, **PG 54332**, API **54331**, Studio **54333** |
+| Sin prod | URL aislada `127.0.0.1`; guard rechaza `gpvocfptmsskgfpacadl` |
+| Contenedores | `supabase_db_tc-erp-isolated-verify` en `0.0.0.0:54332->5432/tcp` |
+| Migración 294 | Log `.tmp-isolated-start-g1b.log`: `Applying migration 294_lab_gate_policy_isolated.sql` |
+
+**Cadena de migraciones 290–294 (primer fallo y corrección en working tree, no prod):**
+
+| Orden | Migración | Fallo inicial | Resolución en QA aislado |
+| :---: | :--- | :--- | :--- |
+| 291 | `291_lab_tools_rls.sql` | `register_or_update_tool` inexistente | Grants condicionados con `to_regprocedure` |
+| 292 | `292_fix_zte_zxv10_iptv_120_series.sql` | Marca ZTE ausente en catálogo seed | `NOTICE` + `RETURN` (sin backfill en aislado) |
+| 294 | `294_lab_gate_policy_isolated.sql` | — | Aplicada tras 290–293 |
+
+**No se omitieron migraciones;** no se aplicó 294 fuera de orden.
+
+**SQL post-reset (representativo):**
+
+```text
+lab_gate_settings activa: general_obligation_enabled=f, enforcement_mode=informational, transactional_gate_authorized=f
+lab_gate_* : RLS enabled (4 tablas)
+CHECK IPTV: INSERT tecnología 6b304962… → rechazo
+```
+
+Screenshot Studio aislado: [`docs/audits/evidence/g1-supabase-studio-isolated-54333.png`](./evidence/g1-supabase-studio-isolated-54333.png)
+
+### 9.3 Integración PostgreSQL + persistencia
+
+```bash
+# ISOLATED_SUPABASE_URL=http://127.0.0.1:54331 + keys de `supabase status --workdir .supabase-isolated-work`
+npm run test:integration:lab-gate-policy
+# Test Files  2 passed (2) | Tests  9 passed (9)
+```
+
+| Escenario | Resultado |
 | :--- | :---: |
-| `npm run supabase:isolated:reset` | **FAIL** — Docker Desktop no disponible (`dockerDesktopLinuxEngine` pipe ausente al verificar estado) |
-| Log `.tmp-isolated-db-reset.log` | Última corrida documentada aplica migraciones hasta `289`; **294 no consta** en el log (stack no reproducible en esta sesión) |
-| `npm run test:integration:lab-gate-policy` | **BLOCKED** — requiere Postgres `127.0.0.1:54332` + migración 294 aplicada |
+| Seed 294 / RLS / CHECK catálogo | **PASS** (`labGatePolicy294.pg.test.ts`) |
+| Toggle tecnología + versión + auditoría | **PASS** |
+| Fecha &lt; 2026-11-29 / UUID IPTV | **PASS** (rechazo) |
+| `transactional_gate_authorized` tras PUT manipulado (servicio) | **PASS** (false) |
+| PostgREST anon INSERT `lab_gate_settings` | **PASS** (error) |
+| JWT Auth + SELECT PostgREST `lab_gate_settings` | **PASS** |
+| Rollback activa previa si INSERT falla (FK `created_by`) | **PASS** (corrección local en `updateLabGatePolicy`) |
 
-**Impedimento G1 exacto:** motor Docker detenido o no instalado; sin contenedores `tc-erp-isolated-verify` no hay Auth/PostgREST para JWT real ni E2E del panel.
+Versionado observado: v1…v7 con filas `lab_gate_policy_audit` (`UPDATE`, motivos QA/teardown).
 
-### 9.3 QA visual panel (G6)
+**Pendiente explícito:** prueba formal de dos sesiones PUT concurrentes (E2E); no ejecutada en esta sesión.
 
-| Ítem | Resultado |
+### 9.4 JWT / API Next (E2E)
+
+| Escenario | Resultado |
 | :--- | :---: |
-| Screenshots Configuración → Certificación TC-LAB | **BLOCKED** (sin stack aislado + app apuntando a DB con 294) |
-| Checklist navegador (toggles, persistencia, auditoría) | **BLOCKED** — misma dependencia G1 |
+| API `/api/v1/admin/lab-gate-policy` sin JWT | **PASS** (mock unitario) |
+| API con roles | **PASS** (mock unitario) |
+| JWT real → rutas Next admin | **BLOCKED** |
+| Panel ERP `/configuracion/.../certificacion-laboratorio` screenshots | **BLOCKED** |
 
-### 9.4 Cobertura requisito §11 (dominio / mocks)
+**Impedimento E2E:** `next dev` único (lock PID **70008** en `:3000`); proceso carga `.env.local` con **Supabase prod** (`gpvocfptmsskgfpacadl`). Arrancar segunda instancia aislada en `:3002` fue rechazada por lock. Sin reiniciar ese dev con `NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54331` no hay JWT real contra API Next ni capturas del panel sin riesgo de prod.
+
+Suite preparada (omitida sin `LAB_GATE_E2E_BASE_URL`): `labGatePolicyJwt.isolated.test.ts`.
+
+### 9.5 Regresión unitaria
+
+```bash
+npm run test:unit -- src/modules/lab-certification src/shared/authz/workshopTabPermissions.test.ts
+# Test Files  17 passed | Tests  86 passed | 4 skipped (JWT E2E preparados)
+```
+
+### 9.6 Cobertura requisito §11 (dominio / mocks)
 
 | Escenario | Evidencia |
 | :--- | :--- |
@@ -257,13 +313,13 @@ Incluye:
 
 | Gate | Dictamen Fase 1.4 |
 | :--- | :---: |
-| G1 Entorno aislado QA | **BLOCKED** — Docker no disponible; 294 no verificada en PG vivo esta sesión |
-| G2 Scope + JWT real | **BLOCKED** |
+| G1 Entorno aislado QA | **PASS** — 294 en PG 54332; integración 9/9 |
+| G2 Scope + JWT real API ERP | **BLOCKED** — dev :3000 + `.env.local` prod |
 | G3 RPC staging 279/289 | **BLOCKED** |
 | G4 Mixto transaccional | **BLOCKED** |
 | G5 Rendimiento DB | **PARTIAL** (bench dominio PASS) |
-| G6 QA visual panel + taller | **BLOCKED** |
-| G7 Regresión unitaria | **PASS** (85 tests lab+authz) |
+| G6 QA visual panel ERP | **BLOCKED**; Studio aislado **PARTIAL** |
+| G7 Regresión unitaria | **PASS** (86 unit + 9 integración PG) |
 | Gate 01 producción | **BLOCKED** |
 | Panel admin sustituye G1–G3 | **NO** |
 
@@ -281,11 +337,18 @@ Incluye:
 | UI administrativa | **PASS** (código) | G6 visual pending |
 | Tests dominio + regresión | **PASS** | 85/85 |
 | Protección `transactional_gate_authorized` | **PASS** | Servidor ignora payload |
-| JWT real / E2E panel / PG 294 | **BLOCKED** | G1 Docker |
+| Integración PG 294 + persistencia | **PASS** | 9 tests |
+| JWT real API Next + panel screenshots | **BLOCKED** | dev lock + prod `.env.local` |
 | Despliegue / prod | **BLOCKED** | Sin push/merge/deploy |
 | Fase 2 transaccional | **BLOCKED** | No iniciada |
 
-**Dictamen global Fase 1.4:** **PASS** (commit Fase 1.4 local + unitarias) con **G1/G6 E2E** y **Gate 01** **BLOCKED**.
+**Dictamen global Fase 1.4:** **PASS** (`6fc5ac7` + G1 PG + unitarias) con **E2E panel/JWT Next** y **Gate 01** **BLOCKED**.
+
+### 14.1 Impedimentos pendientes (post-G1)
+
+1. Reiniciar **un único** `next dev` con `NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54331` (evitar `.env.local` prod) → JWT real + screenshots panel.
+2. Opcional: commit working tree (`291`/`292` guards, rollback en `updateLabGatePolicy`, tests integración).
+3. G2–G5: **no** aprobados por recuperar G1 solamente.
 
 ---
 

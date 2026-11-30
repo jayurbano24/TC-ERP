@@ -5,13 +5,15 @@ const alias = {
   '@': path.resolve(__dirname, './src'),
 };
 
-/** Excluidos de test:unit — integración / backfill / scripts con DB real. */
+/** Excluidos de test:unit — integración / backfill / scripts / PG real. */
 const UNIT_EXCLUDES = [
   '**/node_modules/**',
   '**/dist/**',
   'src/scripts/**',
   '**/*.integration.test.ts',
   '**/*Integration.test.ts',
+  '**/*.pg.test.ts',
+  '**/*.isolated.test.ts',
 ];
 
 export default defineConfig({

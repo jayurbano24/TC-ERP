@@ -2,7 +2,8 @@
 
 **Fecha:** 2026-11-29  
 **Dictamen Fase 1.1:** **PASS** (consolidación técnica + seguridad endurecida + lote informativo).  
-**Dictamen producción / Gate 01 transaccional / Fase 2:** **BLOCKED**.
+**Dictamen producción / Gate 01 transaccional / Fase 2:** **BLOCKED**.  
+**Seguimiento:** [`TC-ERP-LAB-DIAGNOSTIC-GATE-PHASE-1.2.md`](./TC-ERP-LAB-DIAGNOSTIC-GATE-PHASE-1.2.md) (reconciliación RPC y validación integral).
 
 ---
 
@@ -13,7 +14,7 @@ Rama: `audit/architecture-integrity-2026-10-29`.
 | Campo | Valor |
 | :--- | :--- |
 | Mensaje | `feat(lab-certification): add read-only diagnostic lab validation` |
-| SHA | `ce5045d286f8a160e537b3f0a1c1d76bf28d550a` |
+| SHA | `802b5cf63507522536ebea3f443db629fd1482c4` |
 | Push / deploy | **No** |
 
 ### Archivos incluidos en el commit exclusivo

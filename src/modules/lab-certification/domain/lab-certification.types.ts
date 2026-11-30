@@ -53,6 +53,10 @@ export interface LabValidationResult {
   /** Catálogo `technologies.id` del equipo. */
   technologyId?: string;
   technologyName?: string;
+  labGatePolicyVersion?: number;
+  labGateEnforcementMode?: 'informational' | 'mandatory';
+  transactionalEnforcementActive?: boolean;
+  configurationLoadedFrom?: 'database' | 'default' | 'unavailable';
 }
 
 export interface EquipmentSerialContext {

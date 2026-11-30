@@ -11,6 +11,10 @@ import type {
 import { gateAllowsState, pickLabRunForGate } from './pickLabRunForGate';
 import { getLabGateEffectiveFromConfig } from './labGateEffectiveFrom';
 import { resolveLabGateMandatory } from './labGateMandatory';
+import {
+  createDefaultLabGateRuntimePolicy,
+  type LabGateRuntimePolicy,
+} from './labGateRuntimePolicy';
 
 const STATE_MESSAGES: Partial<Record<LabRunState, string>> = {
   NOT_APPLICABLE_LEGACY_CYCLE:
@@ -109,8 +113,11 @@ export function buildLabValidationResult(params: {
   state: LabRunState;
   stale: boolean;
   gateMandatory: boolean;
+  runtimePolicy: LabGateRuntimePolicy;
+  transactionalEnforcementActive: boolean;
 }): LabValidationResult {
-  const { gate, equipment, cycle, run, state, stale, gateMandatory } = params;
+  const { gate, equipment, cycle, run, state, stale, gateMandatory, runtimePolicy, transactionalEnforcementActive } =
+    params;
 
   let vigencyStatus: LabVigencyStatus = 'OK';
   if (cycle.confidence === 'low') {
@@ -127,7 +134,6 @@ export function buildLabValidationResult(params: {
   }
 
   const policyCompliant =
-    gateMandatory &&
     vigencyStatus !== 'UNKNOWN' &&
     vigencyStatus !== 'STALE' &&
     gateAllowsState(gate, state === 'STALE' ? state : effectiveState === 'EXPIRED' ? 'STALE' : effectiveState);
@@ -155,9 +161,22 @@ export function buildLabValidationResult(params: {
     message,
     labVerdict,
     policyCompliant,
-    transactionalBlock: false,
+    transactionalBlock: transactionalEnforcementActive && !policyCompliant,
     gateMandatory,
     labGateEffectiveFrom: lab_gate_effective_from,
+    labGatePolicyVersion: runtimePolicy.version,
+    labGateEnforcementMode: runtimePolicy.enforcementMode,
+    transactionalEnforcementActive,
+    configurationLoadedFrom: runtimePolicy.loadedFrom,
+  };
+}
+
+function withPolicyMeta(result: LabValidationResult, policy: LabGateRuntimePolicy): LabValidationResult {
+  return {
+    ...result,
+    labGatePolicyVersion: policy.version,
+    labGateEnforcementMode: policy.enforcementMode,
+    configurationLoadedFrom: policy.loadedFrom,
   };
 }
 
@@ -166,27 +185,34 @@ export function validateLabGateFromRuns(
   equipment: EquipmentSerialContext,
   cycle: IngressCycleContext,
   runs: OntRun[],
+  runtimePolicy: LabGateRuntimePolicy = createDefaultLabGateRuntimePolicy(),
 ): LabValidationResult {
-  const mandatory = resolveLabGateMandatory({ gate, equipment, cycle });
+  const mandatory = resolveLabGateMandatory({ gate, equipment, cycle, runtimePolicy });
 
   if (mandatory.outcome === 'NOT_APPLICABLE_LEGACY_CYCLE') {
-    return buildExemptResult({
-      gate,
-      equipment,
-      cycle,
-      state: 'NOT_APPLICABLE_LEGACY_CYCLE',
-    });
+    return withPolicyMeta(
+      buildExemptResult({
+        gate,
+        equipment,
+        cycle,
+        state: 'NOT_APPLICABLE_LEGACY_CYCLE',
+      }),
+      runtimePolicy,
+    );
   }
   if (mandatory.outcome === 'NOT_APPLICABLE_TECHNOLOGY') {
-    return buildExemptResult({
-      gate,
-      equipment,
-      cycle,
-      state: 'NOT_APPLICABLE_TECHNOLOGY',
-    });
+    return withPolicyMeta(
+      buildExemptResult({
+        gate,
+        equipment,
+        cycle,
+        state: 'NOT_APPLICABLE_TECHNOLOGY',
+      }),
+      runtimePolicy,
+    );
   }
   if (mandatory.outcome === 'REQUIRES_REVIEW') {
-    return buildRequiresReviewResult({ gate, equipment, cycle });
+    return withPolicyMeta(buildRequiresReviewResult({ gate, equipment, cycle }), runtimePolicy);
   }
 
   const aliasSet = new Set(equipment.aliases);
@@ -205,5 +231,7 @@ export function validateLabGateFromRuns(
     state: picked.state,
     stale: picked.stale,
     gateMandatory: mandatory.gateMandatory,
+    runtimePolicy,
+    transactionalEnforcementActive: mandatory.transactionalEnforcementActive,
   });
 }

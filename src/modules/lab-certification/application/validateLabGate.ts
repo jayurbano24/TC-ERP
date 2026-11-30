@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { LabGate, LabValidationResult } from '../domain/lab-certification.types';
 import { validateLabGateFromRuns } from '../domain/lab-certification.policy';
+import { loadActiveLabGateRuntimePolicy } from '../infrastructure/labGatePolicyRepository';
 import {
   type SeriesRowForLab,
   toEquipmentSerialContext,
@@ -82,6 +83,7 @@ export async function validateLabGateForSeries(
     };
   }
 
-  const result = validateLabGateFromRuns(gate, equipment, cycle, runs);
-  return { ...result, transactionalBlock: false };
+  const runtimePolicy = await loadActiveLabGateRuntimePolicy(supabase);
+  const result = validateLabGateFromRuns(gate, equipment, cycle, runs, runtimePolicy);
+  return { ...result, transactionalBlock: result.transactionalEnforcementActive === true && !result.policyCompliant };
 }

@@ -3,6 +3,7 @@ import type { OntRun } from '@/modules/ont-runs/domain/types';
 import { normalizeSerial } from '@/lib/sap/normalizeSerial';
 import type { LabGate, LabValidationResult } from '../domain/lab-certification.types';
 import { validateLabGateFromRuns } from '../domain/lab-certification.policy';
+import { loadActiveLabGateRuntimePolicy } from '../infrastructure/labGatePolicyRepository';
 import {
   type SeriesRowForLab,
   toEquipmentSerialContext,
@@ -161,6 +162,7 @@ export async function validateLabGateBatch(
   }
 
   const results: LabValidationResult[] = [];
+  const runtimePolicy = await loadActiveLabGateRuntimePolicy(supabase);
 
   for (const seriesId of canonicalIds) {
     const row = rowById.get(seriesId);
@@ -178,8 +180,12 @@ export async function validateLabGateBatch(
       );
 
       const runsForEquipment = ontRuns.filter((run) => runMatchesAliases(run, aliasSet));
-      const validated = validateLabGateFromRuns(gate, equipment, cycle, runsForEquipment);
-      results.push({ ...validated, transactionalBlock: false });
+      const validated = validateLabGateFromRuns(gate, equipment, cycle, runsForEquipment, runtimePolicy);
+      results.push({
+        ...validated,
+        transactionalBlock:
+          validated.transactionalEnforcementActive === true && !validated.policyCompliant,
+      });
     } catch (err) {
       results.push({
         allowed: false,

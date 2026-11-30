@@ -4,6 +4,7 @@ import { classifyLabRunState } from './labRunValidity';
 import { validateLabGateFromRuns } from './lab-certification.policy';
 import type { EquipmentSerialContext, IngressCycleContext } from './lab-certification.types';
 import { LAB_GATE_CERTIFICATION_TECHNOLOGY_IDS } from './labGateTechnologyScope';
+import { createLabGateMandatoryPolicyForTests } from './labGateRuntimePolicy';
 
 function baseRun(overrides: Partial<OntRun> = {}): OntRun {
   return {
@@ -102,7 +103,13 @@ describe('classifyLabRunState', () => {
 
 describe('validateLabGateFromRuns', () => {
   it('PASS válido cumple política', () => {
-    const r = validateLabGateFromRuns('INITIAL_DIAGNOSTIC', equipment, cycle, [baseRun()]);
+    const r = validateLabGateFromRuns(
+      'INITIAL_DIAGNOSTIC',
+      equipment,
+      cycle,
+      [baseRun()],
+      createLabGateMandatoryPolicyForTests(),
+    );
     expect(r.policyCompliant).toBe(true);
     expect(r.labVerdict).toBe('PASS');
   });

@@ -4,6 +4,10 @@ import type { EquipmentSerialContext, IngressCycleContext } from './lab-certific
 import { LAB_GATE_CERTIFICATION_TECHNOLOGY_IDS } from './labGateTechnologyScope';
 import { validateLabGateFromRuns } from './lab-certification.policy';
 import { toEquipmentSerialContext } from './equipmentSerialAliases';
+import { createLabGateMandatoryPolicyForTests, createDefaultLabGateRuntimePolicy } from './labGateRuntimePolicy';
+
+const MANDATORY_POLICY = createLabGateMandatoryPolicyForTests();
+const DEFAULT_POLICY = createDefaultLabGateRuntimePolicy();
 
 const CYCLE_IN_SCOPE: IngressCycleContext = {
   cycleStartAt: '2026-12-01T10:00:00.000Z',
@@ -82,7 +86,7 @@ describe('matriz obligatoriedad por tecnología (Fase 1.3)', () => {
   for (const { label, id, name } of eligibleCases) {
     it(`${label} sin certificación → MISSING (obligatorio)`, () => {
       const eq = equipment(id, name);
-      const r = validateLabGateFromRuns('INITIAL_DIAGNOSTIC', eq, CYCLE_IN_SCOPE, []);
+      const r = validateLabGateFromRuns('INITIAL_DIAGNOSTIC', eq, CYCLE_IN_SCOPE, [], MANDATORY_POLICY);
       expect(r.state).toBe('MISSING');
       expect(r.gateMandatory).toBe(true);
       expect(r.policyCompliant).toBe(false);
@@ -90,7 +94,7 @@ describe('matriz obligatoriedad por tecnología (Fase 1.3)', () => {
 
     it(`${label} con PASS vigente → cumple`, () => {
       const eq = equipment(id, name);
-      const r = validateLabGateFromRuns('INITIAL_DIAGNOSTIC', eq, CYCLE_IN_SCOPE, [passRun()]);
+      const r = validateLabGateFromRuns('INITIAL_DIAGNOSTIC', eq, CYCLE_IN_SCOPE, [passRun()], MANDATORY_POLICY);
       expect(r.state).toBe('PASS');
       expect(r.policyCompliant).toBe(true);
       expect(r.labVerdict).toBe('PASS');
@@ -112,7 +116,13 @@ describe('matriz obligatoriedad por tecnología (Fase 1.3)', () => {
 
   for (const { label, id } of outOfScope) {
     it(`${label} sin certificación → fuera de alcance (no rechazo por lab)`, () => {
-      const r = validateLabGateFromRuns('INITIAL_DIAGNOSTIC', equipment(id, label), CYCLE_IN_SCOPE, []);
+      const r = validateLabGateFromRuns(
+        'INITIAL_DIAGNOSTIC',
+        equipment(id, label),
+        CYCLE_IN_SCOPE,
+        [],
+        DEFAULT_POLICY,
+      );
       expect(r.state).toBe('NOT_APPLICABLE_TECHNOLOGY');
       expect(r.policyCompliant).toBe(true);
       expect(r.gateMandatory).toBe(false);
@@ -121,7 +131,7 @@ describe('matriz obligatoriedad por tecnología (Fase 1.3)', () => {
   }
 
   it('tecnología desconocida → REQUIRES_REVIEW', () => {
-    const r = validateLabGateFromRuns('INITIAL_DIAGNOSTIC', equipment(null), CYCLE_IN_SCOPE, []);
+    const r = validateLabGateFromRuns('INITIAL_DIAGNOSTIC', equipment(null), CYCLE_IN_SCOPE, [], DEFAULT_POLICY);
     expect(r.state).toBe('REQUIRES_REVIEW');
     expect(r.policyCompliant).toBe(false);
     expect(r.labVerdict).toBeUndefined();
@@ -137,7 +147,7 @@ describe('matriz obligatoriedad por tecnología (Fase 1.3)', () => {
       confidence: 'high',
       source: 'warehouse_movements+audit',
     };
-    const r = validateLabGateFromRuns('INITIAL_DIAGNOSTIC', eq, reentry, []);
+    const r = validateLabGateFromRuns('INITIAL_DIAGNOSTIC', eq, reentry, [], MANDATORY_POLICY);
     expect(r.gateMandatory).toBe(true);
     expect(r.state).toBe('MISSING');
   });
@@ -148,12 +158,14 @@ describe('matriz obligatoriedad por tecnología (Fase 1.3)', () => {
       equipment(LAB_GATE_CERTIFICATION_TECHNOLOGY_IDS.ONT_GPON, 'ONT'),
       CYCLE_IN_SCOPE,
       [],
+      MANDATORY_POLICY,
     );
     const iptv = validateLabGateFromRuns(
       'INITIAL_DIAGNOSTIC',
       equipment(TECH_IPTV, 'IPTV'),
       CYCLE_IN_SCOPE,
       [],
+      DEFAULT_POLICY,
     );
     expect(ont.state).toBe('MISSING');
     expect(iptv.state).toBe('NOT_APPLICABLE_TECHNOLOGY');

@@ -12,6 +12,8 @@
     "test:watch": "vitest --project node --project jsdom",
     "test:integration:prediagnostico": "vitest run src/scripts/export-prediagnostico-all.test.ts --testTimeout=180000",
     "test:integration:recepcion": "vitest run src/modules/recepcion/server/*.integration.test.ts --testTimeout=180000",
+    "test:integration:workshop-operate": "vitest run --config vitest.pg.config.ts --testTimeout=180000",
+    "test:integration:lab-gate-policy": "vitest run --config vitest.pg.config.ts src/modules/lab-certification/infrastructure/labGatePolicy294.pg.test.ts --testTimeout=180000",
     "export:prediagnostico": "npx --yes tsx scripts/export-prediagnostico.ts",
     "export:prediagnostico:sample100": "npx --yes tsx scripts/export-prediagnostico-sample-100.ts",
     "export:prediagnostico:range": "npx --yes tsx scripts/export-prediagnostico-range.ts",

@@ -4,6 +4,7 @@ import { validateLabGateFromRuns } from '../domain/lab-certification.policy';
 import { dedupeCanonicalSeriesIds } from './validateLabGateBatch';
 import { toEquipmentSerialContext } from '../domain/equipmentSerialAliases';
 import { LAB_GATE_CERTIFICATION_TECHNOLOGY_IDS } from '../domain/labGateTechnologyScope';
+import { createLabGateMandatoryPolicyForTests } from '../domain/labGateRuntimePolicy';
 
 describe('validateLabGateBatch helpers', () => {
   it('dos series de la misma OS producen un solo canonical id', () => {
@@ -66,6 +67,7 @@ describe('FAIL técnico con evidencia parcial', () => {
       equipment,
       { cycleStartAt: '2026-12-01T00:00:00Z', confidence: 'high', source: 'erp_audit_logs' },
       [run],
+      createLabGateMandatoryPolicyForTests(),
     );
     expect(r.state).toBe('FAIL');
     expect(r.policyCompliant).toBe(true);

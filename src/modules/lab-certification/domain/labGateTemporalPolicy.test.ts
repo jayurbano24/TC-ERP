@@ -8,6 +8,7 @@ import {
 import { validateLabGateFromRuns } from './lab-certification.policy';
 import type { OntRun } from '@/modules/ont-runs/domain/types';
 import { LAB_GATE_CERTIFICATION_TECHNOLOGY_IDS } from './labGateTechnologyScope';
+import { createLabGateMandatoryPolicyForTests } from './labGateRuntimePolicy';
 
 const equipment: EquipmentSerialContext = {
   seriesId: 'uuid',
@@ -143,7 +144,13 @@ describe('validateLabGateFromRuns — temporal', () => {
       confidence: 'high',
       source: 'erp_audit_logs',
     };
-    const r = validateLabGateFromRuns('INITIAL_DIAGNOSTIC', equipment, cycle, []);
+    const r = validateLabGateFromRuns(
+      'INITIAL_DIAGNOSTIC',
+      equipment,
+      cycle,
+      [],
+      createLabGateMandatoryPolicyForTests(),
+    );
     expect(r.state).toBe('MISSING');
     expect(r.gateMandatory).toBe(true);
     expect(r.policyCompliant).toBe(false);

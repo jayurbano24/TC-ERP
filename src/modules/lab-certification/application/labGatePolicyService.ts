@@ -151,26 +151,48 @@ export async function updateLabGatePolicy(
     .single();
 
   if (insErr || !inserted) {
+    if (current) {
+      await admin.from('lab_gate_settings').update({ is_active: true }).eq('id', current.id);
+    }
     return { ok: false, error: insErr?.message ?? 'INSERT_FAILED' };
   }
 
   const settingsId = inserted.id;
-  await admin.from('lab_gate_technology_policies').insert(
+
+  async function compensateAfterPartialWrite(reason: string): Promise<{ ok: false; error: string }> {
+    await admin.from('lab_gate_technology_policies').delete().eq('settings_id', settingsId);
+    await admin.from('lab_gate_operation_policies').delete().eq('settings_id', settingsId);
+    await admin.from('lab_gate_policy_audit').delete().eq('settings_id', settingsId);
+    await admin.from('lab_gate_settings').delete().eq('id', settingsId);
+    if (current) {
+      await admin.from('lab_gate_settings').update({ is_active: true }).eq('id', current.id);
+    }
+    return { ok: false, error: reason };
+  }
+
+  const { error: techErr } = await admin.from('lab_gate_technology_policies').insert(
     parsed.data.technologies.map((t) => ({
       settings_id: settingsId,
       technology_id: t.technology_id,
       enabled: t.enabled,
     })),
   );
-  await admin.from('lab_gate_operation_policies').insert(
+  if (techErr) {
+    return compensateAfterPartialWrite(techErr.message);
+  }
+
+  const { error: opErr } = await admin.from('lab_gate_operation_policies').insert(
     parsed.data.operations.map((o) => ({
       settings_id: settingsId,
       operation_code: o.operation_code,
       block_when_mandatory: o.block_when_mandatory,
     })),
   );
+  if (opErr) {
+    return compensateAfterPartialWrite(opErr.message);
+  }
 
-  await admin.from('lab_gate_policy_audit').insert({
+  const { error: auditErr } = await admin.from('lab_gate_policy_audit').insert({
     settings_id: settingsId,
     version: newVersion,
     actor_id: userId,
@@ -180,6 +202,17 @@ export async function updateLabGatePolicy(
     previous_snapshot: current ? { version: current.version, ...current } : null,
     new_snapshot: snapshot,
   });
+  if (auditErr) {
+    return compensateAfterPartialWrite(auditErr.message);
+  }
+
+  const { count: activeCount, error: countErr } = await admin
+    .from('lab_gate_settings')
+    .select('id', { count: 'exact', head: true })
+    .eq('is_active', true);
+  if (countErr || activeCount !== 1) {
+    return compensateAfterPartialWrite(countErr?.message ?? 'ACTIVE_VERSION_COUNT_INVALID');
+  }
 
   return { ok: true, version: newVersion };
 }

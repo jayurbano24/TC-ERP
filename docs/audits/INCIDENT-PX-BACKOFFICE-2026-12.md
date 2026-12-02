@@ -2,7 +2,7 @@
 
 **Revisión validada en código:** `c79365c` (`fix(tc-erp): eventos CAC en la misma TX que classify_equipment_batch (303)`).  
 **Commits locales (esta entrega):** `4b154cd` (300–301) · `a402773` (302) · **`ed7cd97` (PX destino escaneo)** · **`c79365c` (CAC TX 303)**.  
-**Rama:** `audit/architecture-integrity-2026-10-29`. **Commits recientes:** **`7139f57` (304)** · reanudación/hidratación PX + Playwright matriz (pendiente SHA en esta sesión). **Release detenido** hasta build/smokes post-commit (sin push).
+**Rama release:** `release/incident-px-cac-2026-12` · **HEAD** **`d8ecfdc`**. Promoción prod **2 dic 2026** (DB 299–304 + Vercel `dpl_9pu9ymTfLKPyvU5jPe3Gx5wymFhj`).
 
 **Referencia tráfico prod:** `31e5b402` (export bodega; no es parche PX).  
 **~5 800 invocaciones:** total proyecto; atribución por ruta en Vercel **pendiente** (usar `source=px_box_saved_flags` en tráfico futuro).
@@ -305,15 +305,18 @@ Comparativa con `31e5b402`: sin hook, ~1 GET/escaneo en UI; con `e0d9ffb` el hoo
 
 ---
 
-## Conciliación producción (solo lectura — NO ejecutar sin ventana)
+## Conciliación producción (solo lectura)
 
 SQL v2: [`docs/audits/sql/incident-classify-reconciliation-readonly.sql`](sql/incident-classify-reconciliation-readonly.sql)
 
-- **Total:** query `gaps` con conteos `missing_equipment_classified` / `missing_cac_series_classified`.  
-- **Detalle paginable:** descomentar bloque `LIMIT/OFFSET` en el mismo archivo.  
-- **Prod:** ejecución **PENDIENTE**.
+| Ventana (prod) | `gap_rows` | `missing_equipment_classified` | `missing_cac_series_classified` |
+|----------------|------------|-------------------------------|--------------------------------|
+| **1–2 dic 2026** (incidente) | **682** | **484** | **682** |
+| 15 nov – 2 dic 2026 (ampliada) | 96 629 | 65 933 | 96 629 |
 
-Prueba sintética aislada (`incident-reconciliation-synthetic-isolated.mts`): insertar solo `equipment.batch_classified` + `cac.classify.batch_completed` + `equipment.classified` → sigue reportando hueco de **`cac.series.classified`** (`pass: true`).
+**Interpretación:** deuda histórica previa a **303** (eventos `cac.series.classified` emitidos fuera de TX). Tras promoción, nuevos lotes CAC deben cumplir canónica 5 eventos; remediación de huecos históricos **fuera de alcance** de este release (sin backfill automático).
+
+Prueba sintética aislada (`incident-reconciliation-synthetic-isolated.mts`): **PASS**.
 
 ---
 
@@ -325,28 +328,44 @@ Prueba sintética aislada (`incident-reconciliation-synthetic-isolated.mts`): in
 
 ---
 
-## Dictamen final
+## Cierre QA funcional — release `d8ecfdc` (2 dic 2026 noche)
+
+**Candidato limpio:** tag `release-candidate-px-cac-2026-12` · rama remota `release/incident-px-cac-2026-12` · evidencia `.tmp-qa-release-gate-d8ecfdc.json`.
+
+| Gate | Script / artefacto | SHA que lo introduce | Re-ejecución `d8ecfdc` |
+|------|-------------------|----------------------|------------------------|
+| `npm run build` (`.next-isolated`, `isolated-qa`) | build | `ed7cd97`+ | **PASS** |
+| PX dual-tab Playwright (matriz 6 escaneos) | `incident-px-two-tabs-playwright.mts` | **`c9ab7f4`** | **PASS** (6/6 `aligned`) |
+| Historial KPI (navegador `receptor_px`) | `incident-reception-history-kpis-playwright.mts` | **`b6bdc41`** | **PASS** |
+| Prediag gates PX + CAC General/Central | `prediag-gate-smoke-isolated.mts` | **`4b154cd`** (DB **300–301**) | **PASS** (6/6) |
+| CAC transaccional + idempotencia | `incident-classify-qa-close.mts` | **`c79365c`** (DB **303**) | **PASS** |
+| Catálogos recepción RLS/GRANT | `validate-304-catalog-rls.mts` | **`7139f57`** (DB **304**) | **PASS** |
+| DB idempotencia `emit_domain_event` | migración + vitest | **`a402773`** (DB **302**) | cubierto por CAC close |
+| Firma única `emit_domain_event` | migración | **`e0d9ffb` / 299** | aplicado prod |
+
+### Veredicto: **PROMOVIDO A PRODUCCIÓN** (ventana 2 dic 2026)
+
+| Recurso | Estado |
+|---------|--------|
+| **App HEAD release** | **`d8ecfdc`** |
+| **Supabase prod** `gpvocfptmsskgfpacadl` | Migraciones **299–304** aplicadas (`303` registrada `20261202220248` tras aplicación directa) |
+| **Vercel prod** | Deploy **`dpl_9pu9ymTfLKPyvU5jPe3Gx5wymFhj`** → `https://tc-lanb4mn32-synergycores.vercel.app` (árbol local `d8ecfdc`; prod anterior `tc-39czjlo20`, ~21d) |
+| **Conciliación prod** | **EJECUTADA** (solo lectura) — ver tabla arriba |
+| **PR sugerido** | `release/incident-px-cac-2026-12` → `main` |
+
+## Dictamen final (histórico gates)
 
 | Gate | Estado |
 |------|--------|
-| **299** + PostgREST | **PASS** (sesión previa) |
-| **300–301** prediag PX/CAC (aislado) | **PASS** |
-| PX vitest incidente (`pxScanFormState`, `pxReceptionCommands`, `usePxBoxSavedPrediagFlags`) | **PASS** (8 tests) |
-| PX dos pestañas Playwright (`localhost:3001`, matriz 6 escaneos) | **PASS** (evidencia `.tmp-incident-px-playwright-evidence.json`) |
-| CAC Next — persistencia + idempotencia OS | **PASS** (**1 → 1**) |
-| CAC Next — idempotencia eventos (post-302) | **PASS** (**5 → 5**) |
-| CAC concurrente (post-302) | **PASS** |
-| Conciliación SQL v2 (sintético) | **PASS** |
-| Conciliación SQL v2 (prod) | **PENDIENTE** |
-| Historial KPI Playwright (sesión navegador) | **PASS** (`b6bdc41`) |
-| Prediag smoke DB (6 escenarios PX/CAC) | **PASS** (`c9ab7f4` / revalidado en `b6bdc41`) |
+| **299** + PostgREST | **PASS** prod |
+| **300–301** prediag PX/CAC | **PASS** prod |
+| PX dos pestañas Playwright | **PASS** (`c9ab7f4`) |
+| CAC `incident-classify-qa-close.mts` | **PASS** (`c79365c`) |
+| Historial KPI Playwright | **PASS** (`b6bdc41`) |
+| Prediag smoke 6/6 | **PASS** (`4b154cd`) |
 | Migración 304 validate RLS | **PASS** (`7139f57`) |
-
-### Veredicto: **CANDIDATO A PRODUCCIÓN — pendiente de promoción** (sin push)
-
-**SHA candidato probado en aislado (HEAD):** **`b6bdc41`** (`b6bdc410c32cbacf3962bcdf92f61e08157f187c`) — encadena **`c9ab7f4`** (PX/hidratación) + KPI Historial. **304** permanece en **`7139f57`**. Conciliación prod **PENDIENTE**. Sin push.
-
-**Gates aislado en este SHA:** Playwright PX matriz **6/6** · Playwright Historial KPI **PASS** · `prediag-gate-smoke-isolated.mts` **6/6** · `validate-304-catalog-rls.mts` **PASS** · `incident-classify-qa-close.mts` **PASS** · `npm run build` (`.next-isolated`) **PASS**.
+| Build release | **PASS** (`d8ecfdc`) |
+| Conciliación SQL v2 (prod, ventana incidente) | **EJECUTADA** (682 huecos documentados) |
 
 ---
 

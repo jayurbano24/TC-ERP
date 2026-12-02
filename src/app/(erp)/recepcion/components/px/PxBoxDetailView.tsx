@@ -39,6 +39,7 @@ import {
   validateSerialLength,
 } from '@/shared/validation/serialDigitRules';
 import type { PxRejectedSerialScan } from '@/modules/recepcion/client/pxCapture';
+import { PX_SCAN_FORM_ATTR } from '@/modules/recepcion/application/px/pxScanDestination';
 
 export const PxBoxDetailView = (props: any) => {
   const {
@@ -105,12 +106,21 @@ export const PxBoxDetailView = (props: any) => {
       systemTechnologies.find((t: { name?: string }) => t.name === techNameHint);
     const techId = tech?.id || model?.technology_id || '';
 
+    const digitRulesSource =
+      model && modelHasDigitRules(model)
+        ? model
+        : tech && modelHasDigitRules(tech)
+          ? tech
+          : model ?? tech ?? null;
+
     return {
       techId: techId || '',
       brandId: brandId || '',
       modelId: modelId || '',
       techName: tech?.name || techNameHint,
       modelName: model?.name || modelNameHint,
+      catalogModel: model,
+      digitRulesSource,
     };
   }, [boxItems, targetBox, systemModels, systemTechnologies, boxMeta]);
 
@@ -529,12 +539,21 @@ export const PxBoxDetailView = (props: any) => {
                     return;
                   }
                   handleAddSN_PX(e);
-                }} className="flex flex-col gap-5">
+                }}
+                className="flex flex-col gap-5"
+                {...(useIncrementalCapture && incrementalReceptionId && boxMeta?.id
+                  ? {
+                      [PX_SCAN_FORM_ATTR.receptionId]: incrementalReceptionId,
+                      [PX_SCAN_FORM_ATTR.boxCode]: targetBox,
+                      [PX_SCAN_FORM_ATTR.boxId]: boxMeta.id,
+                    }
+                  : {})}
+              >
                   {(() => {
                     const lastItem = boxItems[boxItems.length - 1];
-                    const model = lastItem
-                      ? systemModels.find((m: any) => m.name === lastItem.modelo)
-                      : null;
+                    const model =
+                      boxLotContext.digitRulesSource ||
+                      (lastItem ? systemModels.find((m: any) => m.name === lastItem.modelo) : null);
                     const digitRules = resolveModelDigitRules(model);
                     const expectedScans = lastItem
                       ? digitRules.seriesCount ||

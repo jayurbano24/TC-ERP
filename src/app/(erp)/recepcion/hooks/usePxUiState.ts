@@ -77,7 +77,12 @@ export function usePxUiState(): PxUiState {
       const saved = localStorage.getItem(UI_PREFS_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as UiPrefs;
-        if (parsed.selectedBoxForScan) setSelectedBoxForScan(parsed.selectedBoxForScan);
+        const incrementalActive =
+          typeof sessionStorage !== 'undefined' &&
+          Boolean(sessionStorage.getItem('tc_erp_px_incremental_reception_id'));
+        if (parsed.selectedBoxForScan && !incrementalActive) {
+          setSelectedBoxForScan(parsed.selectedBoxForScan);
+        }
         if (parsed.guideDataDraft) {
           setGuideData((prev) => ({ ...prev, ...parsed.guideDataDraft }));
         }

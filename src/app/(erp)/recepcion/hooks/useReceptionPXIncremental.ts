@@ -28,6 +28,7 @@ import {
   executeStartReception,
 } from '@/modules/recepcion/application/px/pxReceptionCommands';
 import { executePxScanSubmit } from '@/modules/recepcion/application/px/pxScanSubmit';
+import { effectivePxScanSlotsForSubmit } from '@/modules/recepcion/application/px/pxScanFormState';
 import { usePxReceptionPrediagReadiness } from './usePxReceptionPrediagReadiness';
 
 const LEGACY_STORAGE_KEY = 'tc_erp_px_reception_state';
@@ -37,6 +38,11 @@ type UseReceptionPXIncrementalArgs = {
   currentUserFullName: string;
   systemBrands: PxCatalogBrand[];
   systemModels: PxCatalogModel[];
+  systemTechnologies?: Array<{
+    name?: string;
+    series_count?: number | null;
+    digits_per_series?: unknown;
+  }>;
   onHistoryRefresh?: () => Promise<void>;
 };
 
@@ -49,6 +55,7 @@ export function useReceptionPXIncremental({
   currentUserFullName,
   systemBrands,
   systemModels,
+  systemTechnologies,
   onHistoryRefresh,
 }: UseReceptionPXIncrementalArgs) {
   const {
@@ -254,8 +261,12 @@ export function useReceptionPXIncremental({
   );
 
   const onResumePxReception = useCallback(
-    (receptionId: string) => executeResumeReception({ session, setIsReceptionStarted }, receptionId),
-    [session, setIsReceptionStarted]
+    (receptionId: string) =>
+      executeResumeReception(
+        { session, setIsReceptionStarted, setSelectedBoxForScan, setCurrentScans },
+        receptionId,
+      ),
+    [session, setIsReceptionStarted, setSelectedBoxForScan, setCurrentScans],
   );
 
   const onAddLotToBoxIncremental = useCallback(
@@ -264,18 +275,26 @@ export function useReceptionPXIncremental({
   );
 
   const onScanPxIncremental = useCallback(
-    (e: React.FormEvent) => {
+    (e: React.FormEvent<HTMLFormElement>) => {
       e.preventDefault();
+      const scansForSubmit = effectivePxScanSlotsForSubmit(e.currentTarget, currentScans);
       void executePxScanSubmit({
         receptionId: incrementalReceptionId,
+        submitForm: e.currentTarget,
+        getActiveScanDestination: () => ({
+          receptionId: incrementalReceptionId,
+          boxCode: selectedBoxForScan,
+          boxId: selectedBoxForScan ? operational.boxIdByCode[selectedBoxForScan] ?? null : null,
+        }),
         selectedBoxForScan,
-        currentScans,
+        currentScans: scansForSubmit,
         manifestItems: operational.manifestItems,
         boxIdByCode: operational.boxIdByCode,
         boxMetaByCode: operational.boxMetaByCode,
         boxVersionByCode: operational.boxVersionByCode,
         systemBrands,
         systemModels,
+        systemTechnologies,
         operatorName: currentUserFullName,
         ensureOperatorId,
         operatorIdRef,
@@ -299,6 +318,7 @@ export function useReceptionPXIncremental({
       operational,
       systemBrands,
       systemModels,
+      systemTechnologies,
       currentUserFullName,
       ensureOperatorId,
       onAcquireBoxLock,

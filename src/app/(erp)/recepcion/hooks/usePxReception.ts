@@ -241,6 +241,9 @@ export function usePxReception(props: any) {
         if (!ok) return;
       }
     }
+    if (selectedBoxForScan !== boxCode) {
+      setCurrentScans(['', '', '', '']);
+    }
     setSelectedBoxForScan(boxCode);
     setViewMode('box_detail');
   };

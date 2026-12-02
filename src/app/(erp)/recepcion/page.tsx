@@ -166,6 +166,7 @@ export default function ReceptionsPage() {
     currentUserFullName,
     systemBrands,
     systemModels,
+    systemTechnologies,
     onHistoryRefresh: refreshHistory,
   });
 

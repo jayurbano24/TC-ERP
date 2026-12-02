@@ -13,6 +13,7 @@ import {
 import { recordPxScan } from '@/modules/recepcion/client/pxReceptionSessionMetrics';
 import { getWorkstationLabel } from '@/app/(erp)/recepcion/utils/pxWorkstation';
 import {
+  modelHasDigitRules,
   resolveModelDigitRules,
   prepareScannedSerial,
   validateScanSlotsAgainstDigitRules,
@@ -38,6 +39,11 @@ import {
   sleepMs,
 } from './pxBoxCaptureQueue';
 import { createPxCaptureRequestContext } from './pxCaptureTracing';
+import {
+  destinationsMatch,
+  readPxScanDestinationFromForm,
+  type PxScanDestinationSnapshot,
+} from './pxScanDestination';
 
 type PxScanCaptureOutcome =
   | { kind: 'success' }
@@ -55,6 +61,11 @@ export type PxScanSubmitContext = {
   boxVersionByCode: Record<string, number>;
   systemBrands: PxCatalogBrand[];
   systemModels: PxCatalogModel[];
+  systemTechnologies?: Array<{
+    name?: string;
+    series_count?: number | null;
+    digits_per_series?: unknown;
+  }>;
   operatorName: string;
   ensureOperatorId: () => Promise<string | null>;
   operatorIdRef: React.MutableRefObject<string | null>;
@@ -66,33 +77,64 @@ export type PxScanSubmitContext = {
   scannedSeriesRef: React.MutableRefObject<PxScannedSeries[]>;
   boxMetaRef: React.MutableRefObject<Record<string, PxBoxSnapshot>>;
   getLiveScannedSeries: () => PxScannedSeries[];
+  submitForm?: HTMLFormElement | null;
+  getActiveScanDestination: () => PxScanDestinationSnapshot;
 };
 
 export async function executePxScanSubmit(ctx: PxScanSubmitContext): Promise<void> {
   const liveSeries = ctx.getLiveScannedSeries();
 
-  if (!ctx.receptionId) {
+  const domDestination = readPxScanDestinationFromForm(ctx.submitForm ?? null);
+  const boxCode = domDestination?.boxCode ?? ctx.selectedBoxForScan;
+  const receptionId = domDestination?.receptionId ?? ctx.receptionId;
+  const boxId = domDestination?.boxId ?? (boxCode ? ctx.boxIdByCode[boxCode] : undefined);
+
+  if (!receptionId) {
     notify.warning('Recepción no iniciada en servidor.');
     return;
   }
-  if (!ctx.selectedBoxForScan) {
+  if (!boxCode) {
     notify.warning('Seleccione una caja primero.');
     return;
   }
-
-  const boxCode = ctx.selectedBoxForScan;
-  const boxId = ctx.boxIdByCode[boxCode];
   if (!boxId) {
     notify.warning('La caja no está registrada en servidor. Agregue un lote primero.');
     return;
   }
 
+  if (domDestination && ctx.receptionId && domDestination.receptionId !== ctx.receptionId) {
+    notify.warning('La recepción activa no coincide con el formulario. Reanude la guía o recargue.');
+    return;
+  }
+
+  if (domDestination && ctx.selectedBoxForScan && domDestination.boxCode !== ctx.selectedBoxForScan) {
+    notify.warning('La caja del formulario no coincide con la selección activa. Vuelva a entrar a la caja.');
+    return;
+  }
+
+  const submitDestination = {
+    receptionId,
+    boxCode,
+    boxId,
+  };
+
   if (!ctx.currentScans[0]?.trim()) return;
 
   const boxLot = ctx.manifestItems.find((i) => i.boxCode === boxCode);
-  const model =
+  const meta = ctx.boxMetaByCode[boxCode];
+  const metaLots = meta?.lots ?? [];
+  const metaLot = metaLots[metaLots.length - 1] ?? metaLots[0];
+  let model =
     ctx.systemModels.find((m) => m.name === boxLot?.modelo) ||
-    ctx.systemModels.find((m) => m.id === ctx.boxMetaByCode[boxCode]?.model_id);
+    ctx.systemModels.find((m) => m.id === meta?.model_id) ||
+    (metaLot?.model_id ? ctx.systemModels.find((m) => m.id === metaLot.model_id) : undefined);
+  if (!modelHasDigitRules(model) && ctx.systemTechnologies?.length) {
+    const techName = boxLot?.tecnologia || metaLot?.technology_name || '';
+    const tech = ctx.systemTechnologies.find((t) => t.name === techName);
+    if (tech && modelHasDigitRules(tech)) {
+      model = tech as Parameters<typeof resolveModelDigitRules>[0];
+    }
+  }
   const digitRules = resolveModelDigitRules(model as Parameters<typeof resolveModelDigitRules>[0]);
   const digitCheck = validateScanSlotsAgainstDigitRules(ctx.currentScans, digitRules);
   if (!digitCheck.ok) {
@@ -106,9 +148,9 @@ export async function executePxScanSubmit(ctx: PxScanSubmitContext): Promise<voi
     return;
   }
 
-  const meta = ctx.boxMetaRef.current[boxCode] ?? ctx.boxMetaByCode[boxCode];
-  const declared = meta?.declared_quantity ?? 0;
-  const captured = meta?.captured_count ?? 0;
+  const metaLive = ctx.boxMetaRef.current[boxCode] ?? ctx.boxMetaByCode[boxCode];
+  const declared = metaLive?.declared_quantity ?? 0;
+  const captured = metaLive?.captured_count ?? 0;
   if (declared > 0 && captured >= declared) {
     notify.warning(`Caja ${boxCode} llena: ${captured}/${declared} equipos.`, {
       description: 'No se permiten más equipos. Cierre esta caja y continúe en la siguiente.',
@@ -136,11 +178,11 @@ export async function executePxScanSubmit(ctx: PxScanSubmitContext): Promise<voi
   }
 
   const lockHeldByMe =
-    meta?.locked_by &&
+    metaLive?.locked_by &&
     opId &&
-    meta.locked_by === opId &&
-    meta.lock_expires_at &&
-    new Date(meta.lock_expires_at) > new Date();
+    metaLive.locked_by === opId &&
+    metaLive.lock_expires_at &&
+    new Date(metaLive.lock_expires_at) > new Date();
 
   if (!lockHeldByMe) {
     const ok = await ctx.onAcquireBoxLock(boxCode, boxId);
@@ -150,14 +192,17 @@ export async function executePxScanSubmit(ctx: PxScanSubmitContext): Promise<voi
   const captureTracing = createPxCaptureRequestContext();
 
   const scanPayload = {
-    receptionId: ctx.receptionId,
+    receptionId,
     boxId,
     mainSerial: validScans[0]!,
     serialS2: ctx.currentScans[1]?.trim(),
     serialS3: ctx.currentScans[2]?.trim(),
     serialS4: ctx.currentScans[3]?.trim(),
-    brandId: ctx.systemBrands.find((b) => b.name === boxLot?.marca)?.id || meta?.brand_id,
-    modelId: ctx.systemModels.find((m) => m.name === boxLot?.modelo)?.id || meta?.model_id,
+    brandId: ctx.systemBrands.find((b) => b.name === boxLot?.marca)?.id || metaLive?.brand_id,
+    modelId:
+      ctx.systemModels.find((m) => m.name === boxLot?.modelo)?.id ||
+      metaLive?.model_id ||
+      metaLot?.model_id,
     material: boxLot?.material,
     operatorId: opId,
     operatorName: ctx.operatorName,
@@ -231,6 +276,10 @@ export async function executePxScanSubmit(ctx: PxScanSubmitContext): Promise<voi
   };
 
   const reconcile = (result: ScanPxEquipmentResult) => {
+    if (!destinationsMatch(submitDestination, ctx.getActiveScanDestination())) {
+      ctx.session.scheduleSoftReconciliation();
+      return;
+    }
     const reconciled = reconcileScanSeriesWithResult(
       ctx.scannedSeriesRef.current,
       patch.pendingId,

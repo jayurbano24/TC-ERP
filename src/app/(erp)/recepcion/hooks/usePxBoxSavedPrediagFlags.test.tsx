@@ -76,6 +76,31 @@ describe('usePxBoxSavedPrediagFlags', () => {
     expect(lastUrl).toContain('source=px_box_saved_flags');
   }, 10_000);
 
+  it('al cambiar de caja consulta prediag con los ids de la caja activa (sin esperar debounce)', async () => {
+    vi.useRealTimers();
+    mockOk(['e-b1']);
+
+    const { rerender } = renderHook(
+      ({ scope, ids }) => usePxBoxSavedPrediagFlags(true, ids, LOT, scope),
+      { initialProps: { scope: 'CAJA-A', ids: ['e-a1', 'e-a2'] as string[] } },
+    );
+
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 520));
+    });
+
+    mockOk(['e-b1']);
+
+    await act(async () => {
+      rerender({ scope: 'CAJA-B', ids: ['e-b1'] });
+      await Promise.resolve();
+    });
+
+    const lastUrl = String(apiFetch.mock.calls.at(-1)?.[0]);
+    expect(lastUrl).toContain('e-b1');
+    expect(lastUrl).not.toContain('e-a1');
+  });
+
   it('respuesta tardía de otra caja no sobrescribe el estado actual', async () => {
     vi.useRealTimers();
 
@@ -98,15 +123,20 @@ describe('usePxBoxSavedPrediagFlags', () => {
       await new Promise((r) => setTimeout(r, 520));
     });
 
-    rerender({ box: 'BOX-B', ids: ['e9'] });
+    mockOk(['fresh']);
     mockOk(['fresh']);
     await act(async () => {
+      rerender({ box: 'BOX-B', ids: ['e9'] });
       await new Promise((r) => setTimeout(r, 520));
     });
 
     await act(async () => {
-      resolveSlow({ ok: true });
-      readApiJson.mockResolvedValueOnce({ savedEquipmentIds: ['stale'] });
+      try {
+        resolveSlow({ ok: true });
+        readApiJson.mockResolvedValueOnce({ savedEquipmentIds: ['stale'] });
+      } catch {
+        /* petición BOX-A abortada al cambiar de caja */
+      }
       await Promise.resolve();
     });
 

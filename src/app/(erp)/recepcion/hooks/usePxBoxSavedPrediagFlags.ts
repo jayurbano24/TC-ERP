@@ -39,19 +39,11 @@ export function usePxBoxSavedPrediagFlags(
   lotRef.current = lot;
   scopeKeyRef.current = boxScopeKey;
 
-  useEffect(() => {
-    fetchGenerationRef.current += 1;
-    inFlightRef.current?.abort();
-    inFlightRef.current = null;
-    needsRefreshRef.current = false;
-    setSavedEquipmentIds(new Set());
-  }, [boxScopeKey]);
-
   const runFetch = useCallback(
     async (idsKeyToUse: string, lotToUse: PxSavedPrediagLotContext, scopeAtStart: string) => {
       if (!enabled || !idsKeyToUse || !lotToUse.modelId) {
         if (scopeAtStart === scopeKeyRef.current) {
-          setSavedEquipmentIds(new Set());
+          setSavedEquipmentIds((prev) => (prev.size === 0 ? prev : new Set()));
         }
         return;
       }
@@ -99,8 +91,20 @@ export function usePxBoxSavedPrediagFlags(
   );
 
   useEffect(() => {
-    void runFetch(debouncedIdsKey, lot, boxScopeKey);
-  }, [debouncedIdsKey, lotKey, enabled, runFetch, lot, boxScopeKey]);
+    fetchGenerationRef.current += 1;
+    inFlightRef.current?.abort();
+    inFlightRef.current = null;
+    needsRefreshRef.current = false;
+    setSavedEquipmentIds((prev) => (prev.size === 0 ? prev : new Set()));
+    if (enabled && idsKeyRef.current && lotRef.current.modelId) {
+      void runFetch(idsKeyRef.current, lotRef.current, boxScopeKey);
+    }
+  }, [boxScopeKey, enabled, runFetch]);
+
+  useEffect(() => {
+    if (!enabled || !lotRef.current.modelId) return;
+    void runFetch(debouncedIdsKey, lotRef.current, boxScopeKey);
+  }, [debouncedIdsKey, lotKey, enabled, runFetch, boxScopeKey]);
 
   const refresh = useCallback(() => {
     void runFetch(idsKey || debouncedIdsKey, lot, boxScopeKey);

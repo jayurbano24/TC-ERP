@@ -234,7 +234,11 @@ export const PxDashboardView = (props: any) => {
               const uniqueModels = Array.from(new Set(boxItems.map((i: any) => `${i.marca} ${i.modelo}`)));
 
               return (
-                <Card key={boxCode} className={`p-0 overflow-hidden shadow hover:shadow-md transition-all border-l-4 ${isClosed ? 'border-l-emerald-500' : isComplete ? 'border-l-[var(--heading)]' : 'border-l-[var(--accent)]'}`}>
+                <Card
+                  key={boxCode}
+                  data-px-box-code={boxCode}
+                  className={`p-0 overflow-hidden shadow hover:shadow-md transition-all border-l-4 ${isClosed ? 'border-l-emerald-500' : isComplete ? 'border-l-[var(--heading)]' : 'border-l-[var(--accent)]'}`}
+                >
                   <div className="p-3 flex justify-between items-start border-b border-slate-50">
                     <div>
                       <div className="flex items-center gap-2">

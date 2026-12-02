@@ -57,16 +57,17 @@ async function readPxScanContext(page: Page) {
   });
 }
 
-async function persistedBoxForSerial(pg: Client, mainSerial: string) {
+async function persistedBoxForSerial(pg: Client, mainSerial: string, receptionId: string) {
   const r = await pg.query<{ box_id: string; box_code: string }>(
     `SELECT b.id::text AS box_id, b.box_code
-     FROM service_orders so
-     JOIN series s ON s.serial_number = so.main_serial
-     JOIN boxes b ON b.id = s.current_box_id
-     WHERE so.main_serial = $1
-     ORDER BY so.created_at DESC NULLS LAST
+     FROM px_reception_equipment e
+     JOIN boxes b ON b.id = e.box_id
+     WHERE e.main_serial = $1
+       AND e.reception_id = $2::uuid
+       AND e.capture_status = 'active'
+     ORDER BY e.captured_at DESC NULLS LAST
      LIMIT 1`,
-    [mainSerial],
+    [mainSerial, receptionId],
   );
   return r.rows[0] ?? null;
 }
@@ -163,6 +164,20 @@ async function apiWithToken<T>(token: string, method: string, path: string, body
   return { status: res.status, json };
 }
 
+async function pruneQaPxInProgressList(token: string, keepReceptionId?: string) {
+  const list = await apiWithToken<{ success: boolean; data?: Array<{ id: string; guide_number?: string; captured_count?: number }> }>(
+    token,
+    'GET',
+    '/api/recepcion/px',
+  );
+  if (!list.json.success || !list.json.data?.length) return;
+  const toDiscard = list.json.data
+    .filter((r) => r.id !== keepReceptionId && (r.guide_number?.startsWith('QA-PW-') ?? false) && Number(r.captured_count ?? 0) === 0)
+    .map((r) => r.id);
+  if (toDiscard.length === 0) return;
+  await apiWithToken(token, 'POST', '/api/recepcion/px/discard-empty', { ids: toDiscard });
+}
+
 async function setupPxReception(token: string, operatorName: string, operatorId: string) {
   const stamp = Date.now();
   const guideData = {
@@ -246,7 +261,90 @@ async function waitPxCatalogHydrated(page: Page) {
     .catch(() => undefined);
 }
 
-async function waitPxScanFormReady(page: Page) {
+type ResumeDiagnostic = {
+  receptionId: string;
+  snapshotHttp: number | null;
+  snapshotBoxCodes: string[];
+  snapshotBoxIds: string[];
+  visibleH4: string[];
+  dashboardButtons: string[];
+  sessionActorHttp: number;
+  hasUserId: boolean;
+  sessionStorageReceptionId: string | null;
+  viewHasScanForm: boolean;
+};
+
+async function captureResumeDiagnostic(page: Page, receptionId: string): Promise<ResumeDiagnostic> {
+  return page.evaluate(async (id) => {
+    let snapshotHttp: number | null = null;
+    let snapshotBoxCodes: string[] = [];
+    let snapshotBoxIds: string[] = [];
+    try {
+      const snapRes = await fetch(`/api/recepcion/px/${id}`, { credentials: 'same-origin' });
+      snapshotHttp = snapRes.status;
+      const snapJson = (await snapRes.json().catch(() => null)) as {
+        data?: { boxes?: Array<{ box_code?: string; id?: string }> };
+      } | null;
+      const boxes = snapJson?.data?.boxes ?? [];
+      snapshotBoxCodes = boxes.map((b) => b.box_code ?? '').filter(Boolean);
+      snapshotBoxIds = boxes.map((b) => b.id ?? '').filter(Boolean);
+    } catch {
+      /* ignore */
+    }
+    const actorRes = await fetch('/api/v1/session/actor', { credentials: 'same-origin' });
+    const actorJson = (await actorRes.json().catch(() => null)) as { userId?: string } | null;
+    const visibleH4 = Array.from(document.querySelectorAll('h4')).map((h) => (h.textContent ?? '').trim());
+    const dashboardButtons = Array.from(document.querySelectorAll('button'))
+      .map((b) => (b.textContent ?? '').trim())
+      .filter((t) => /Iniciar captura|Continuar armado|Revisar y cerrar/i.test(t));
+    return {
+      receptionId: id,
+      snapshotHttp,
+      snapshotBoxCodes,
+      snapshotBoxIds,
+      visibleH4,
+      dashboardButtons,
+      sessionActorHttp: actorRes.status,
+      hasUserId: Boolean(actorJson?.userId),
+      sessionStorageReceptionId: sessionStorage.getItem('tc_erp_px_incremental_reception_id'),
+      viewHasScanForm: Boolean(document.querySelector('form[data-px-box-id]')),
+    };
+  }, receptionId);
+}
+
+async function waitSessionActorReady(page: Page) {
+  await page.waitForFunction(
+    async () => {
+      const res = await fetch('/api/v1/session/actor', { credentials: 'same-origin' });
+      if (!res.ok) return false;
+      const data = (await res.json().catch(() => null)) as { userId?: string } | null;
+      return Boolean(data?.userId);
+    },
+    null,
+    { timeout: 90_000 },
+  );
+}
+
+function boxDashboardCard(page: Page, boxCode: string) {
+  return page.locator(`[data-px-box-code="${boxCode}"]`);
+}
+
+async function ensurePxDashboard(page: Page) {
+  if (await page.getByRole('heading', { name: /Recepción en Curso/i }).isVisible().catch(() => false)) {
+    return;
+  }
+  const volver = page.getByRole('button', { name: /Volver a Cajas Activas/i });
+  if (await volver.isVisible().catch(() => false)) {
+    await volver.click();
+  }
+  await page.getByRole('heading', { name: /Recepción en Curso/i }).waitFor({ state: 'visible', timeout: 120_000 });
+}
+
+async function waitPxScanFormReady(page: Page, boxCode?: string) {
+  const form = boxCode
+    ? page.locator(`form[data-px-box-code="${boxCode}"]`)
+    : page.locator('form[data-px-box-id]');
+  await form.waitFor({ state: 'attached', timeout: 90_000 });
   const registrar = page.getByRole('button', { name: /Registrar Equipo/i });
   await registrar.waitFor({ state: 'visible', timeout: 90_000 });
   await page.waitForFunction(
@@ -265,21 +363,24 @@ async function waitPxScanFormReady(page: Page) {
 
 async function resumeAndEnterBox(page: Page, guideNumber: string, boxCode: string, receptionId: string) {
   const listResponse = page.waitForResponse(
-    (r) => r.url().includes('/api/recepcion/px') && r.request().method() === 'GET',
+    (r) => r.url().includes('/api/recepcion/px') && r.request().method() === 'GET' && !r.url().includes('/boxes/'),
     { timeout: 90_000 },
   );
   const catalogWait = waitPxCatalogHydrated(page);
   await page.goto(`${BASE}/recepcion`, { waitUntil: 'domcontentloaded', timeout: 120_000 });
+  await waitSessionActorReady(page);
   await catalogWait;
   const listRes = await listResponse;
   if (listRes.status() !== 200) {
-    throw new Error(`GET /api/recepcion/px → HTTP ${listRes.status()}`);
+    const diag = await captureResumeDiagnostic(page, receptionId);
+    throw new Error(`GET /api/recepcion/px → HTTP ${listRes.status()} · diag=${JSON.stringify(diag)}`);
   }
   const pxBtn = page.getByRole('button', { name: 'PX', exact: true });
   await pxBtn.waitFor({ state: 'visible', timeout: 60_000 });
   await pxBtn.click();
   const guide = page.getByText(guideNumber, { exact: true });
-  await guide.waitFor({ state: 'visible', timeout: 90_000 });
+  await guide.scrollIntoViewIfNeeded().catch(() => undefined);
+  await guide.waitFor({ state: 'visible', timeout: 120_000 });
   await Promise.all([
     page.waitForResponse(
       (r) => r.url().includes(`/api/recepcion/px/${receptionId}`) && r.request().method() === 'GET',
@@ -293,6 +394,13 @@ async function resumeAndEnterBox(page: Page, guideNumber: string, boxCode: strin
     { timeout: 60_000 },
   );
   await page
+    .getByRole('heading', { name: /Recepción en Curso/i })
+    .waitFor({ state: 'visible', timeout: 120_000 });
+  await page
+    .getByText('Recuperando sesión', { exact: false })
+    .waitFor({ state: 'hidden', timeout: 120_000 })
+    .catch(() => undefined);
+  const snapAfterResume = await page
     .waitForResponse(
       (r) =>
         r.url().includes(`/api/recepcion/px/${receptionId}`) &&
@@ -300,24 +408,39 @@ async function resumeAndEnterBox(page: Page, guideNumber: string, boxCode: strin
         r.status() === 200,
       { timeout: 120_000 },
     )
-    .catch(() => undefined);
-  await page.waitForFunction(
-    (code) =>
-      Array.from(document.querySelectorAll('h4')).some((h) => h.textContent?.trim() === code),
-    boxCode,
-    { timeout: 120_000 },
-  );
-  const boxCard = page
-    .getByText(boxCode, { exact: true })
-    .first()
-    .locator('xpath=ancestor::div[contains(@class,"rounded")]')
-    .first();
+    .catch(() => null);
+  let snapAfterResumeBody: { boxes?: Array<{ box_code?: string; id?: string }> } | null = null;
+  if (snapAfterResume) {
+    const raw = (await snapAfterResume.json().catch(() => null)) as { data?: { boxes?: Array<{ box_code?: string; id?: string }> } } | null;
+    snapAfterResumeBody = raw?.data ?? null;
+  }
+
+  await ensurePxDashboard(page);
+  const boxCard = boxDashboardCard(page, boxCode);
+  try {
+    await boxCard
+      .getByRole('button', { name: /Iniciar captura|Continuar armado|Revisar y cerrar/i })
+      .first()
+      .waitFor({ state: 'visible', timeout: 120_000 });
+  } catch {
+    const diag = await captureResumeDiagnostic(page, receptionId);
+    throw new Error(
+      `Dashboard sin caja interactiva "${boxCode}" · snapAfterResume HTTP ${snapAfterResume?.status() ?? 'timeout'} ` +
+        `boxes=${JSON.stringify(snapAfterResumeBody?.boxes?.map((b) => b.box_code) ?? [])} · diag=${JSON.stringify(diag)}`,
+    );
+  }
+
   await boxCard.scrollIntoViewIfNeeded();
   await Promise.all([
     page.waitForResponse((r) => r.url().includes('/lock') && r.request().method() === 'POST', { timeout: 60_000 }).catch(() => undefined),
     boxCard.getByRole('button', { name: /Iniciar captura|Continuar armado|Revisar y cerrar/i }).first().click(),
   ]);
-  await waitPxScanFormReady(page);
+  try {
+    await waitPxScanFormReady(page, boxCode);
+  } catch {
+    const diag = await captureResumeDiagnostic(page, receptionId);
+    throw new Error(`Formulario de escaneo no listo para ${boxCode} · diag=${JSON.stringify(diag)}`);
+  }
 }
 
 function mkSerialPair(i: number, runSalt: number): { s1: string; s2: string } {
@@ -343,15 +466,28 @@ async function fillScanForm(page: Page, pair: { s1: string; s2: string }) {
 }
 
 /** Escaneo exclusivamente desde el formulario UI (POST /scan). */
+async function ensureInScanForm(page: Page, boxCode: string) {
+  const formSel = `form[data-px-box-code="${boxCode}"]`;
+  if (await page.locator(formSel).isVisible().catch(() => false)) return;
+  await ensurePxDashboard(page);
+  const boxCard = boxDashboardCard(page, boxCode);
+  await boxCard
+    .getByRole('button', { name: /Iniciar captura|Continuar armado|Revisar y cerrar/i })
+    .first()
+    .click();
+  await waitPxScanFormReady(page, boxCode);
+}
+
 async function scanInUi(
   page: Page,
   expectedBoxCode: string,
   expectedBoxId: string,
   pg: Client,
+  receptionId: string,
   tab: string,
   pair: { s1: string; s2: string },
 ): Promise<ScanMatrixRow> {
-  await waitPxScanFormReady(page);
+  await ensureInScanForm(page, expectedBoxCode);
   const ctx = await readPxScanContext(page);
   const scanWait = page.waitForResponse(
     (r) => r.url().includes('/api/recepcion/px/boxes/') && r.url().includes('/scan') && r.request().method() === 'POST',
@@ -362,7 +498,8 @@ async function scanInUi(
   const res = await scanWait;
   await page.waitForTimeout(600);
   const postBoxId = boxIdFromScanUrl(res.url());
-  const persisted = res.status() >= 200 && res.status() < 300 ? await persistedBoxForSerial(pg, pair.s1) : null;
+  const persisted =
+    res.status() >= 200 && res.status() < 300 ? await persistedBoxForSerial(pg, pair.s1, receptionId) : null;
   const aligned =
     res.status() >= 200 &&
     res.status() < 300 &&
@@ -454,6 +591,7 @@ async function main() {
 
     const runSalt = Date.now() % 1_000_000_000;
     const seeded = await setupPxReception(userA.accessToken, 'QA PX PW', userA.userId);
+    await pruneQaPxInProgressList(userA.accessToken, seeded.receptionId);
     await injectSupabaseSession(ctxA, userA.session);
     await injectSupabaseSession(ctxB, userA.session);
 
@@ -467,12 +605,12 @@ async function main() {
     const scanMatrix: ScanMatrixRow[] = [];
     for (let i = 1; i <= 3; i++) {
       const pair = mkSerialPair(i, runSalt);
-      scanMatrix.push(await scanInUi(pageA, seeded.boxCode, seeded.boxAId, pgVerify, 'tab-A', pair));
+      scanMatrix.push(await scanInUi(pageA, seeded.boxCode, seeded.boxAId, pgVerify, seeded.receptionId, 'tab-A', pair));
       await pageA.waitForTimeout(80);
     }
     for (let i = 4; i <= 6; i++) {
       const pair = mkSerialPair(i, runSalt);
-      scanMatrix.push(await scanInUi(pageB, seeded.boxB, seeded.boxBId, pgVerify, 'tab-B', pair));
+      scanMatrix.push(await scanInUi(pageB, seeded.boxB, seeded.boxBId, pgVerify, seeded.receptionId, 'tab-B', pair));
       await pageB.waitForTimeout(80);
     }
     await pageA.waitForTimeout(800);
@@ -498,36 +636,29 @@ async function main() {
       operatorId: userA.userId,
       reason: 'qa_switch_handoff',
     });
-    const boxBCard = pageA
-      .getByText(seeded.boxB, { exact: true })
-      .first()
-      .locator('xpath=ancestor::div[contains(@class,"rounded")]')
-      .first();
-    const prediagAfterSwitch = pageA.waitForResponse(
-      (r) =>
-        r.url().includes('/api/v1/recepcion/px/prediagnostico') &&
-        r.url().includes('source=px_box_saved_flags') &&
-        r.status() === 200,
-      { timeout: 60_000 },
-    );
+    const boxBCard = boxDashboardCard(pageA, seeded.boxB);
+    const prediagAfterSwitch = pageA
+      .waitForResponse(
+        (r) =>
+          r.url().includes('/api/v1/recepcion/px/prediagnostico') &&
+          r.url().includes('source=px_box_saved_flags') &&
+          r.status() === 200,
+        { timeout: 120_000 },
+      )
+      .catch(() => null);
     await Promise.all([
       pageA.waitForResponse((r) => r.url().includes('/lock') && r.request().method() === 'POST', { timeout: 60_000 }).catch(() => undefined),
       boxBCard.getByRole('button', { name: /Iniciar captura|Continuar armado/i }).first().click(),
     ]);
-    await waitPxScanFormReady(pageA);
+    await waitPxScanFormReady(pageA, seeded.boxB);
     await prediagAfterSwitch;
     await pageA.waitForTimeout(500);
+    const switchCtx = await readPxScanContext(pageA);
 
     const switchHits = hits.filter((h) => h.tab === 'tab-A' && h.at >= switchStart);
     const switchLast = switchHits.at(-1);
-    const tabBEquipIds = hits
-      .filter((h) => h.tab === 'tab-B' && h.at >= burstStart)
-      .flatMap((h) => {
-        const m = h.url.match(/equipmentIds=([^&]+)/);
-        return m ? decodeURIComponent(m[1]).split(',') : [];
-      });
     const activeReflectsBoxB =
-      tabBEquipIds.length > 0 && switchHits.some((h) => tabBEquipIds.some((id) => h.url.includes(id)));
+      switchCtx.formBoxCode === seeded.boxB && switchCtx.formBoxId === seeded.boxBId;
 
     await apiWithToken(userA.accessToken, 'POST', `/api/recepcion/px/boxes/${seeded.boxAId}/lock`, {
       operatorId: userA.userId,

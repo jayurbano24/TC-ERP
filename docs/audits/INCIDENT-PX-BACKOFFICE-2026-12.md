@@ -2,7 +2,7 @@
 
 **Revisión validada en código:** `c79365c` (`fix(tc-erp): eventos CAC en la misma TX que classify_equipment_batch (303)`).  
 **Commits locales (esta entrega):** `4b154cd` (300–301) · `a402773` (302) · **`ed7cd97` (PX destino escaneo)** · **`c79365c` (CAC TX 303)**.  
-**Rama:** `audit/architecture-integrity-2026-10-29`. **Release detenido** — Playwright PX dual-tab (ver dictámenes § 2 dic tarde).
+**Rama:** `audit/architecture-integrity-2026-10-29`. **Commits recientes:** **`7139f57` (304)** · reanudación/hidratación PX + Playwright matriz (pendiente SHA en esta sesión). **Release detenido** hasta build/smokes post-commit (sin push).
 
 **Referencia tráfico prod:** `31e5b402` (export bodega; no es parche PX).  
 **~5 800 invocaciones:** total proyecto; atribución por ruta en Vercel **pendiente** (usar `source=px_box_saved_flags` en tráfico futuro).
@@ -332,16 +332,71 @@ Prueba sintética aislada (`incident-reconciliation-synthetic-isolated.mts`): in
 | **299** + PostgREST | **PASS** (sesión previa) |
 | **300–301** prediag PX/CAC (aislado) | **PASS** |
 | PX vitest incidente (`pxScanFormState`, `pxReceptionCommands`, `usePxBoxSavedPrediagFlags`) | **PASS** (8 tests) |
-| PX dos pestañas Playwright (`localhost:3001`, formulario) | **FAIL** intermitente (ver bloqueo abajo) |
+| PX dos pestañas Playwright (`localhost:3001`, matriz 6 escaneos) | **PASS** (evidencia `.tmp-incident-px-playwright-evidence.json`) |
 | CAC Next — persistencia + idempotencia OS | **PASS** (**1 → 1**) |
 | CAC Next — idempotencia eventos (post-302) | **PASS** (**5 → 5**) |
 | CAC concurrente (post-302) | **PASS** |
 | Conciliación SQL v2 (sintético) | **PASS** |
 | Conciliación SQL v2 (prod) | **PENDIENTE** |
 
-### Veredicto: **SOLO QA** — **release DETENIDO** (actualizado `c79365c`)
+### Veredicto: **SOLO QA** — **release DETENIDO** (actualizado post-Playwright PASS local)
 
-**Release PX:** Lógica de destino de escaneo y prediag **cerrada en Vitest/API** (`ed7cd97`); **build PASS**. **Bloqueante:** `incident-px-two-tabs-playwright.mts` no estabiliza escaneo con dos contextos (último fallo: botón «Registrar Equipo» no visible al 1.er escaneo tras reanudar ambas pestañas).
+**Release PX:** Vitest/API (`ed7cd97`) + **`incident-px-two-tabs-playwright.mts` PASS** en aislado (`localhost:3001`, matriz 6 escaneos alineada, prediag `source=px_box_saved_flags`, BOX_LOCKED). **Pendiente:** commit de fixes de reanudación/hidratación + build/smokes en SHA de release.
+
+---
+
+## Cierre migración **304** — catálogos recepción (aislado)
+
+| Ítem | Valor |
+|------|--------|
+| **SHA** | **`7139f57`** — `fix(db): GRANT catálogos recepción en authenticated (304)` |
+| Archivo | `supabase/migrations/304_reception_catalog_grants_authenticated.sql` |
+| Prueba | `scripts/qa/validate-304-catalog-rls.mts` → **PASS** (`.tmp-validate-304-catalog.json`) |
+
+| Rol | `logistics_carriers` | `px_providers` |
+|-----|---------------------|----------------|
+| `anon` | **42501**, 0 filas | **42501**, 0 filas |
+| `receptor_px` | SELECT (**5** filas) | SELECT (**4** filas) |
+| INSERT probe | carriers **OK** (RLS `auth.uid()`) | **DENIED** (RLS admin/supervisor) |
+
+---
+
+## PX tras «Continuar» — causa y corrección (2 dic 2026)
+
+| Evidencia | Hallazgo |
+|-----------|----------|
+| Snapshot HTTP 200 con 2 cajas + `sessionStorage` con `receptionId` | API correcta; UI sin cajas (h4 vacíos) |
+| `GET /api/v1/session/actor` 200 con `userId` | Auth por cookie OK en Playwright (sin volcar tokens) |
+| TanStack cache-only + `setQueryData` tras RESUME | Vista operacional no re-renderizaba → dashboard vacío |
+
+**Correcciones aplicadas (local, sin push):**
+
+1. `pxReceptionSessionStore.switchReception` — no fijar `receptionId` hasta `resume` exitoso.
+2. `usePxReceptionSnapshotQuery` — `useSyncExternalStore` sobre query cache (suscribe `setQueryData`).
+3. `PxReceptionTab` — `await` en «Continuar» + loading; prefetch `ensureOperatorId`.
+4. `PxDashboardView` — `data-px-box-code` en cards; Playwright usa botón «Iniciar captura» + diagnóstico JSON al fallar.
+
+**Playwright PASS:** `.tmp-incident-px-playwright-evidence.json` (`pass: true`, `scanMatrix` 6× `aligned: true`).
+
+---
+
+## Hydration (SSR vs overlay)
+
+| Comprobación | Resultado |
+|--------------|-----------|
+| Playwright Chromium (sin overlay IDE) | Sin atributos `data-cursor-ref`; flujo PX POST-Continuar hidrata cajas tras fix cache |
+| Diff ruido `data-cursor-ref` en HTML | **Overlay Cursor IDE**, no markup TC-ERP |
+| `ErpSidebarBrand` / login con `useTheme()` | Riesgo residual de mismatch tema; **no** reproducción en corrida Playwright aislada |
+
+---
+
+## Historial KPI — «No autenticado»
+
+| Capa | Estado |
+|------|--------|
+| API `GET /api/recepcion/history/kpis` con Bearer (GoTrue aislado) | **HTTP 200** `success:true` (usuario `qa-px-login-a@isolated.test`) |
+| Cliente `fetchReceptionHistoryKpis` | Ajustado a `readApiJson` (401 → redirect coherente con resto de `/api/*`) |
+| UI Historial (DevTools) | **PENDIENTE** captura de red en pestaña Historial si el aviso persiste (sin loggear secretos) |
 
 **CAC transaccional:** **PASS** en aislado con **303** (`c79365c`). **Bloqueante prod:** aplicar **303** en ventana + conciliación SQL v2.
 

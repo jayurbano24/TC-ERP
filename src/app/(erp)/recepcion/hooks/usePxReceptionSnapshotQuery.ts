@@ -1,28 +1,44 @@
 'use client';
 
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { pxReceptionQueryKey } from '@/modules/recepcion/client/pxReceptionSnapshotQuery';
+import { useQueryClient } from '@tanstack/react-query';
+import { useSyncExternalStore } from 'react';
+import {
+  pxReceptionQueryKey,
+  PX_RECEPTION_QUERY_SCOPE,
+} from '@/modules/recepcion/client/pxReceptionSnapshotQuery';
 import type { PxSnapshotCacheEntry } from '@/modules/recepcion/client/pxReceptionSession.types';
 
 /**
  * Server state SSOT — lectura del snapshot desde TanStack Query cache.
- * Fetch solo vía comandos explícitos de sesión (fetchQuery / setQueryData).
+ * Fetch solo vía comandos explícitos de sesión (setQueryData tras resume/start).
+ * useSyncExternalStore suscribe cambios de caché (setQueryData no dispara queryFn solo).
  */
 export function usePxReceptionSnapshotQuery(receptionId: string | null) {
   const queryClient = useQueryClient();
 
-  return useQuery<PxSnapshotCacheEntry | null>({
-    queryKey: receptionId ? pxReceptionQueryKey(receptionId) : ['px-reception', '__none__'],
-    queryFn: () => {
+  const data = useSyncExternalStore(
+    (onStoreChange) => {
+      if (!receptionId) return () => undefined;
+      return queryClient.getQueryCache().subscribe((event) => {
+        const key = event?.query?.queryKey;
+        if (!key || key[0] !== PX_RECEPTION_QUERY_SCOPE || key[1] !== receptionId) return;
+        onStoreChange();
+      });
+    },
+    () => {
       if (!receptionId) return null;
       return queryClient.getQueryData<PxSnapshotCacheEntry>(pxReceptionQueryKey(receptionId)) ?? null;
     },
-    enabled: Boolean(receptionId),
-    staleTime: Infinity,
-    gcTime: Infinity,
-    refetchOnMount: false,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    structuralSharing: true,
-  });
+    () => null,
+  );
+
+  return {
+    data,
+    isLoading: false,
+    isFetching: false,
+    isError: false,
+    error: null,
+    status: data ? ('success' as const) : ('pending' as const),
+    fetchStatus: 'idle' as const,
+  };
 }

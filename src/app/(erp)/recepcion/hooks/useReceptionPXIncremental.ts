@@ -117,6 +117,10 @@ export function useReceptionPXIncremental({
     return actor.userId;
   }, []);
 
+  useEffect(() => {
+    void ensureOperatorId();
+  }, [ensureOperatorId]);
+
   const getFreshBoxVersion = useCallback(
     (boxCode: string) =>
       fetchFreshBoxVersion(

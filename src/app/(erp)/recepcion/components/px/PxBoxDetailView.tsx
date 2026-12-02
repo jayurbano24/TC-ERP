@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
@@ -19,8 +19,8 @@ import {
   LockOpen,
   ClipboardList,
 } from 'lucide-react';
-import { apiFetch, readApiJson } from '@/lib/http/apiFetch';
 import { PREDIAGNOSTICO_BATCH_MAX } from '@/modules/backoffice/prediagnostico/batchSelection';
+import { usePxBoxSavedPrediagFlags } from '../../hooks/usePxBoxSavedPrediagFlags';
 import { PxBoxPrediagnosticoPanel, type PxPrediagnosticoBatch } from './PxBoxPrediagnosticoPanel';
 import {
   canClosePxBox,
@@ -57,7 +57,6 @@ export const PxBoxDetailView = (props: any) => {
 
   const [prediagBatch, setPrediagBatch] = useState<PxPrediagnosticoBatch | null>(null);
   const [prediagPick, setPrediagPick] = useState<Set<string>>(new Set());
-  const [savedPrediagEquipment, setSavedPrediagEquipment] = useState<Set<string>>(new Set());
 
   const boxLotContext = useMemo(() => {
     type MetaLot = {
@@ -123,32 +122,17 @@ export const PxBoxDetailView = (props: any) => {
     [boxScannedSeries]
   );
 
-  const refreshSavedPrediag = useCallback(async () => {
-    if (!useIncrementalCapture || equipmentIdsInBox.length === 0) {
-      setSavedPrediagEquipment(new Set());
-      return;
-    }
-    const ctx = boxLotContext;
-    if (!ctx.modelId) return;
-    const params = new URLSearchParams({
-      equipmentIds: equipmentIdsInBox.slice(0, 200).join(','),
-    });
-    if (ctx.techId) params.set('techId', ctx.techId);
-    if (ctx.brandId) params.set('brandId', ctx.brandId);
-    params.set('modelId', ctx.modelId);
-    try {
-      const res = await apiFetch(`/api/v1/recepcion/px/prediagnostico?${params}`, { cache: 'no-store' });
-      const body = await readApiJson<{ savedEquipmentIds?: string[] }>(res);
-      if (!res.ok) return;
-      setSavedPrediagEquipment(new Set(body.savedEquipmentIds || []));
-    } catch {
-      setSavedPrediagEquipment(new Set());
-    }
-  }, [useIncrementalCapture, equipmentIdsInBox, boxLotContext]);
-
-  useEffect(() => {
-    void refreshSavedPrediag();
-  }, [refreshSavedPrediag]);
+  const { savedEquipmentIds: savedPrediagEquipment, refresh: refreshSavedPrediag } =
+    usePxBoxSavedPrediagFlags(
+      useIncrementalCapture,
+      equipmentIdsInBox,
+      {
+        techId: boxLotContext.techId,
+        brandId: boxLotContext.brandId,
+        modelId: boxLotContext.modelId,
+      },
+      String(targetBox ?? ''),
+    );
 
   const canPrediagRow = (row: { equipmentId?: string }) =>
     Boolean(useIncrementalCapture && row.equipmentId && !row.equipmentId.startsWith('pending-'));

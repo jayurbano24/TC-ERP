@@ -24,6 +24,8 @@ const GetQuery = z.object({
   techId: z.string().uuid().optional(),
   brandId: z.string().uuid().optional(),
   modelId: z.string().uuid().optional(),
+  /** Telemetría: origen del GET (p. ej. px_box_saved_flags tras escaneo). */
+  source: z.string().max(64).optional(),
 });
 
 const PostBody = z.object({

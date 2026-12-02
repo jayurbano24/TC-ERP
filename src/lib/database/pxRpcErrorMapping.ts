@@ -121,7 +121,11 @@ export function mapRpcCaptureError(
     return msg.replace(/^.*PREDIAG_REQUIRED_CAC:\s*/i, '');
   }
   if (msg.includes('PREDIAG_REQUIRED')) {
-    return msg.replace(/^.*PREDIAG_REQUIRED:\s*/i, '');
+    const stripped = msg.replace(/^.*PREDIAG_REQUIRED:\s*/i, '');
+    if (context === 'finalize' && !/Complete el prediagnóstico en Recepción PX/i.test(stripped)) {
+      return `Complete el prediagnóstico en Recepción PX. ${stripped}`;
+    }
+    return stripped;
   }
 
   if (

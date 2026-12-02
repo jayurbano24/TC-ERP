@@ -54,8 +54,8 @@ describe('validatePxIncrementalFinalizeReadiness', () => {
     });
     expect(gated.ok).toBe(false);
     if (!gated.ok) {
-      expect(gated.reason).toContain('Recepción PX');
-      expect(gated.reason).toContain('pre-diagnóstico');
+      expect(gated.reason).toContain('Complete el prediagnóstico en Recepción PX');
+      expect(gated.reason).toContain('prediagnóstico');
       expect(gated.reason).toContain('SN001');
     }
   });

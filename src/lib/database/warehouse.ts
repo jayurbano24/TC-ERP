@@ -5,7 +5,7 @@ import { BATCH_LIMITS } from "@/shared/constants/batchLimits";
 import { transferBoxesToWorkshopViaApi } from "@/lib/api/warehouseTransfer";
 import { formatWarrantyProfileRequiredError } from "@/modules/warranty/domain/warrantyPolicy";
 import {
-  CAC_WAREHOUSE_PREDIAG_MESSAGE,
+  formatCacWarehousePrediagError,
   isOperatorPrediagnosticoComplete,
 } from '@/modules/backoffice/prediagnostico/warehousePrediagGate';
 
@@ -246,22 +246,21 @@ export async function assertCacWarehousePrediagForSeries(
   }
 
   const byOs = new Map((prediagRows || []).map((row) => [String(row.service_order_id), row]));
-  const labels: string[] = [];
+  const blockedSerials: string[] = [];
 
   for (const row of awaiting) {
     const osId = String(row.service_order_id);
-    if (isOperatorPrediagnosticoComplete(byOs.get(osId))) continue;
-    const rel = row.service_orders as { os_label?: string; main_serial?: string } | null;
-    const label = rel?.os_label || rel?.main_serial || row.serial_number;
-    if (!labels.includes(label)) labels.push(label);
+    const prediagForOs = byOs.get(osId);
+    if (isOperatorPrediagnosticoComplete(prediagForOs)) continue;
+    const sn = String(row.serial_number ?? '').trim();
+    if (sn && !blockedSerials.includes(sn)) blockedSerials.push(sn);
   }
 
-  if (labels.length === 0) return { ok: true };
+  if (blockedSerials.length === 0) return { ok: true };
 
-  const sample = labels.slice(0, 3).join(', ');
   return {
     ok: false,
-    error: `${CAC_WAREHOUSE_PREDIAG_MESSAGE} Pendientes: ${sample}${labels.length > 3 ? ` (+${labels.length - 3})` : ''}.`,
+    error: formatCacWarehousePrediagError(blockedSerials),
   };
 }
 

@@ -1,5 +1,6 @@
 import type { PxManifestItem, PxScannedSeries } from '../types/reception.types';
 import { resolvePxBoxLimit, BATCH_LIMITS } from '@/shared/constants/batchLimits';
+import { formatPxPrediagFinalizeBlock } from '@/modules/backoffice/prediagnostico/warehousePrediagGate';
 
 export type PxBoxStats = {
   lots: PxManifestItem[];
@@ -181,16 +182,9 @@ export function applyPxPrediagFinalizeGate<T extends { ok: true } | { ok: false;
   if (!base.ok) return base;
   if (!prediag || prediag.missingCount <= 0) return base;
 
-  const sample =
-    prediag.sampleSerials.length > 0
-      ? ` (ej. ${prediag.sampleSerials.slice(0, 3).join(', ')})`
-      : '';
   return {
     ok: false,
-    reason:
-      `Recepción PX: hay ${prediag.missingCount} equipo(s) sin pre-diagnóstico${sample}. ` +
-      'Abra cada caja cerrada y use el panel Pre-diagnóstico por equipo (no es el flujo CAC/OS). ' +
-      'Luego finalice a Bodega.',
+    reason: formatPxPrediagFinalizeBlock(prediag.missingCount, prediag.sampleSerials),
   };
 }
 

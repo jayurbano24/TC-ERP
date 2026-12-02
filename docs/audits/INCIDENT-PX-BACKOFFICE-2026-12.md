@@ -338,10 +338,15 @@ Prueba sintética aislada (`incident-reconciliation-synthetic-isolated.mts`): in
 | CAC concurrente (post-302) | **PASS** |
 | Conciliación SQL v2 (sintético) | **PASS** |
 | Conciliación SQL v2 (prod) | **PENDIENTE** |
+| Historial KPI Playwright (sesión navegador) | **PASS** (`c9ab7f4`) |
+| Prediag smoke DB (6 escenarios PX/CAC) | **PASS** (`c9ab7f4`) |
+| Migración 304 validate RLS | **PASS** (`7139f57`) |
 
-### Veredicto: **SOLO QA** — **release DETENIDO** (actualizado post-Playwright PASS local)
+### Veredicto: **CANDIDATO A PRODUCCIÓN — pendiente de promoción** (sin push)
 
-**Release PX:** Vitest/API (`ed7cd97`) + **`incident-px-two-tabs-playwright.mts` PASS** en aislado (`localhost:3001`, matriz 6 escaneos alineada, prediag `source=px_box_saved_flags`, BOX_LOCKED). **Pendiente:** commit de fixes de reanudación/hidratación + build/smokes en SHA de release.
+**SHA candidato probado en aislado:** **`c9ab7f4`** (`c9ab7f462f9e3cbb3021ffd928b58687cf90424c`) — incluye PX reanudación/hidratación + KPI Historial. **304** permanece en **`7139f57`**. Conciliación prod **PENDIENTE**.
+
+**Gates aislado en este SHA:** Playwright PX matriz **6/6** · Playwright Historial KPI **PASS** · `prediag-gate-smoke-isolated.mts` **6/6** · `validate-304-catalog-rls.mts` **PASS** · `incident-classify-qa-close.mts` **PASS** · `npm run build` (`.next-isolated`) **PASS**.
 
 ---
 
@@ -390,22 +395,36 @@ Prueba sintética aislada (`incident-reconciliation-synthetic-isolated.mts`): in
 
 ---
 
-## Historial KPI — «No autenticado»
+## Historial KPI — UI + navegador (`c9ab7f4`)
 
-| Capa | Estado |
-|------|--------|
-| API `GET /api/recepcion/history/kpis` con Bearer (GoTrue aislado) | **HTTP 200** `success:true` (usuario `qa-px-login-a@isolated.test`) |
-| Cliente `fetchReceptionHistoryKpis` | Ajustado a `readApiJson` (401 → redirect coherente con resto de `/api/*`) |
-| UI Historial (DevTools) | **PENDIENTE** captura de red en pestaña Historial si el aviso persiste (sin loggear secretos) |
+| Comprobación | Resultado |
+|--------------|-----------|
+| Usuario | `qa-px-login-a@isolated.test` · rol `receptor_px` (cookies SSR + `Authorization` en fetch) |
+| UI | `/recepcion` → pestaña **Historial** → tarjetas KPI visibles |
+| `GET /api/recepcion/history/kpis` | **HTTP 200** · `success: true` · `data.guiasHoy=1`, `equiposHoy=0`, `enEspera=0` |
+| Render UI | **Guías Hoy / Equipos Hoy / En Espera** = mismos valores que API |
+| «No autenticado» / redirect login | **No** (`finalPath: /recepcion`) |
+| Auth petición KPI | `Authorization` presente · cookie `document.cookie` con prefijo `sb-` · sin volcar secretos |
+| Script | `scripts/qa/incident-reception-history-kpis-playwright.mts` → **PASS** (`.tmp-incident-reception-history-kpis-playwright.json`) |
 
-**CAC transaccional:** **PASS** en aislado con **303** (`c79365c`). **Bloqueante prod:** aplicar **303** en ventana + conciliación SQL v2.
+**Código:** `HistoryTab` usa respuesta API siempre que `fetchReceptionHistoryKpis` resuelve (sin descartar KPI en cero); `receptionReadsApi` con `readApiJson`.
 
-**Cuando se desbloquee PX UI:**
+---
 
-1. Cherry-pick release: `e0d9ffb`, `4b154cd`, `a402773`, **`ed7cd97`**, **`c79365c`**.  
-2. Playwright dual-tab **PASS** + `npm run build`.  
-3. Prod: **299 → 303** en **`gpvocfptmsskgfpacadl`**.  
-4. Deploy autorizado → smoke prod + conciliación solo lectura.
+## Prediag gates — `prediag-gate-smoke-isolated.mts` (6/6)
+
+El script cubre **PX bodega**, **CAC Central desde Bodega General** (`RECEPCIONADO_BODEGA_GENERAL`), **CAC Central desde `in_validation`**, y **RPC** `px_reception_prediag_readiness` — no solo `missing_count=0`.
+
+| # | Caso | Esperado | Resultado |
+|---|------|----------|-----------|
+| 1 | PX prep `BODEGA_CENTRAL` sin prediag eq2 | `PREDIAG_REQUIRED` | **PASS** |
+| 2 | PX prep `BODEGA_CENTRAL` con ambos prediag | `rack_location=BODEGA_CENTRAL` | **PASS** |
+| 3 | CAC Central **desde General** sin prediag OS | `PREDIAG_REQUIRED_CAC` | **PASS** |
+| 4 | CAC Central desde `in_validation` sin prediag | `PREDIAG_REQUIRED_CAC` | **PASS** |
+| 5 | CAC Central con prediag | `in_central_warehouse` | **PASS** |
+| 6 | RPC readiness tras completar | `missing_count=0` | **PASS** |
+
+**CAC transaccional (303):** **PASS** en aislado (`c79365c`). **Prod:** aplicar **299→304** en ventana + conciliación SQL v2 **PENDIENTE**.
 
 ---
 

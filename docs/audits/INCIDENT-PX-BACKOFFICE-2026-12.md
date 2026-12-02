@@ -338,13 +338,13 @@ Prueba sintética aislada (`incident-reconciliation-synthetic-isolated.mts`): in
 | CAC concurrente (post-302) | **PASS** |
 | Conciliación SQL v2 (sintético) | **PASS** |
 | Conciliación SQL v2 (prod) | **PENDIENTE** |
-| Historial KPI Playwright (sesión navegador) | **PASS** (`c9ab7f4`) |
-| Prediag smoke DB (6 escenarios PX/CAC) | **PASS** (`c9ab7f4`) |
+| Historial KPI Playwright (sesión navegador) | **PASS** (`b6bdc41`) |
+| Prediag smoke DB (6 escenarios PX/CAC) | **PASS** (`c9ab7f4` / revalidado en `b6bdc41`) |
 | Migración 304 validate RLS | **PASS** (`7139f57`) |
 
 ### Veredicto: **CANDIDATO A PRODUCCIÓN — pendiente de promoción** (sin push)
 
-**SHA candidato probado en aislado:** **`c9ab7f4`** (`c9ab7f462f9e3cbb3021ffd928b58687cf90424c`) — incluye PX reanudación/hidratación + KPI Historial. **304** permanece en **`7139f57`**. Conciliación prod **PENDIENTE**.
+**SHA candidato probado en aislado (HEAD):** **`b6bdc41`** (`b6bdc410c32cbacf3962bcdf92f61e08157f187c`) — encadena **`c9ab7f4`** (PX/hidratación) + KPI Historial. **304** permanece en **`7139f57`**. Conciliación prod **PENDIENTE**. Sin push.
 
 **Gates aislado en este SHA:** Playwright PX matriz **6/6** · Playwright Historial KPI **PASS** · `prediag-gate-smoke-isolated.mts` **6/6** · `validate-304-catalog-rls.mts` **PASS** · `incident-classify-qa-close.mts` **PASS** · `npm run build` (`.next-isolated`) **PASS**.
 

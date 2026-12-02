@@ -24,6 +24,53 @@ const EVIDENCE = '.tmp-incident-px-playwright-evidence.json';
 type PrediagHit = { tab: string; url: string; status: number; at: number };
 type ScanHit = { tab: string; status: number; url: string; at: number };
 
+type ScanMatrixRow = {
+  tab: string;
+  serial: string;
+  visibleBox: string | null;
+  formBoxCode: string | null;
+  formBoxId: string | null;
+  postBoxId: string | null;
+  persistedBoxId: string | null;
+  persistedBoxCode: string | null;
+  http: number;
+  aligned: boolean;
+};
+
+function boxIdFromScanUrl(url: string): string | null {
+  const m = url.match(/\/boxes\/([^/]+)\/scan/);
+  return m?.[1] ?? null;
+}
+
+async function readPxScanContext(page: Page) {
+  return page.evaluate(() => {
+    const form = document.querySelector('form[data-px-box-id]');
+    const headers = Array.from(document.querySelectorAll('h3')).map((h) => h.textContent ?? '');
+    const prog = headers.find((t) => /Progreso:/i.test(t)) ?? '';
+    const m = /Progreso:\s*(.+)/i.exec(prog);
+    return {
+      formReceptionId: form?.getAttribute('data-px-reception-id') ?? null,
+      formBoxId: form?.getAttribute('data-px-box-id') ?? null,
+      formBoxCode: form?.getAttribute('data-px-box-code') ?? null,
+      visibleBox: m?.[1]?.trim() ?? null,
+    };
+  });
+}
+
+async function persistedBoxForSerial(pg: Client, mainSerial: string) {
+  const r = await pg.query<{ box_id: string; box_code: string }>(
+    `SELECT b.id::text AS box_id, b.box_code
+     FROM service_orders so
+     JOIN series s ON s.serial_number = so.main_serial
+     JOIN boxes b ON b.id = s.current_box_id
+     WHERE so.main_serial = $1
+     ORDER BY so.created_at DESC NULLS LAST
+     LIMIT 1`,
+    [mainSerial],
+  );
+  return r.rows[0] ?? null;
+}
+
 function trackPrediag(page: Page, tab: string, hits: PrediagHit[]) {
   page.on('response', (res) => {
     const url = res.url();
@@ -296,18 +343,46 @@ async function fillScanForm(page: Page, pair: { s1: string; s2: string }) {
 }
 
 /** Escaneo exclusivamente desde el formulario UI (POST /scan). */
-async function scanInUi(page: Page, boxCode: string, pair: { s1: string; s2: string }): Promise<{ status: number; url: string }> {
-  void boxCode;
+async function scanInUi(
+  page: Page,
+  expectedBoxCode: string,
+  expectedBoxId: string,
+  pg: Client,
+  tab: string,
+  pair: { s1: string; s2: string },
+): Promise<ScanMatrixRow> {
   await waitPxScanFormReady(page);
+  const ctx = await readPxScanContext(page);
   const scanWait = page.waitForResponse(
     (r) => r.url().includes('/api/recepcion/px/boxes/') && r.url().includes('/scan') && r.request().method() === 'POST',
-    { timeout: 90_000 },
+    { timeout: 120_000 },
   );
   const submit = await fillScanForm(page, pair);
   await Promise.all([scanWait, submit.click()]);
   const res = await scanWait;
-  await page.waitForTimeout(500);
-  return { status: res.status(), url: res.url() };
+  await page.waitForTimeout(600);
+  const postBoxId = boxIdFromScanUrl(res.url());
+  const persisted = res.status() >= 200 && res.status() < 300 ? await persistedBoxForSerial(pg, pair.s1) : null;
+  const aligned =
+    res.status() >= 200 &&
+    res.status() < 300 &&
+    ctx.formBoxCode === expectedBoxCode &&
+    ctx.formBoxId === expectedBoxId &&
+    postBoxId === expectedBoxId &&
+    persisted?.box_id === expectedBoxId &&
+    (ctx.visibleBox === expectedBoxCode || !ctx.visibleBox);
+  return {
+    tab,
+    serial: pair.s1,
+    visibleBox: ctx.visibleBox,
+    formBoxCode: ctx.formBoxCode,
+    formBoxId: ctx.formBoxId,
+    postBoxId,
+    persistedBoxId: persisted?.box_id ?? null,
+    persistedBoxCode: persisted?.box_code ?? null,
+    http: res.status(),
+    aligned,
+  };
 }
 
 /** Dispara submit sin esperar POST (cambio de caja con respuesta tardía). */
@@ -382,22 +457,23 @@ async function main() {
     await injectSupabaseSession(ctxA, userA.session);
     await injectSupabaseSession(ctxB, userA.session);
 
-    await resumeAndEnterBox(pageB, seeded.guideNumber, seeded.boxB, seeded.receptionId);
+    const pgVerify = new Client({ connectionString: dbUrl });
+    await pgVerify.connect();
+
     await resumeAndEnterBox(pageA, seeded.guideNumber, seeded.boxCode, seeded.receptionId);
+    await resumeAndEnterBox(pageB, seeded.guideNumber, seeded.boxB, seeded.receptionId);
 
     const burstStart = Date.now();
-    const formScans: Array<{ tab: string; pair: { s1: string; s2: string }; http: number }> = [];
+    const scanMatrix: ScanMatrixRow[] = [];
     for (let i = 1; i <= 3; i++) {
       const pair = mkSerialPair(i, runSalt);
-      const r = await scanInUi(pageA, seeded.boxCode, pair);
-      formScans.push({ tab: 'tab-A', pair, http: r.status });
-      await pageA.waitForTimeout(60);
+      scanMatrix.push(await scanInUi(pageA, seeded.boxCode, seeded.boxAId, pgVerify, 'tab-A', pair));
+      await pageA.waitForTimeout(80);
     }
     for (let i = 4; i <= 6; i++) {
       const pair = mkSerialPair(i, runSalt);
-      const r = await scanInUi(pageB, seeded.boxB, pair);
-      formScans.push({ tab: 'tab-B', pair, http: r.status });
-      await pageB.waitForTimeout(60);
+      scanMatrix.push(await scanInUi(pageB, seeded.boxB, seeded.boxBId, pgVerify, 'tab-B', pair));
+      await pageB.waitForTimeout(80);
     }
     await pageA.waitForTimeout(800);
     await pageB.waitForTimeout(800);
@@ -409,7 +485,8 @@ async function main() {
     const lastHit = [...tabAGets, ...tabBGets].sort((a, b) => a.at - b.at).at(-1);
     const withSource = hits.length === 0 || hits.every((h) => h.url.includes('source=px_box_saved_flags'));
     const all200 = hits.every((h) => h.status === 200);
-    const allScansOk = formScans.every((s) => s.http >= 200 && s.http < 300);
+    const allScansOk = scanMatrix.every((s) => s.http >= 200 && s.http < 300);
+    const matrixAligned = scanMatrix.every((s) => s.aligned);
     const tabBScanUrlsOk = scanHits
       .filter((s) => s.tab === 'tab-B' && s.at >= burstStart)
       .every((s) => s.url.includes(seeded.boxBId));
@@ -458,9 +535,12 @@ async function main() {
     });
     const boxLocked = await verifyBoxLockedScenario(seeded, userA.session, userA.userId);
 
+    await pgVerify.end();
+
     const report = {
       pass:
         allScansOk &&
+        matrixAligned &&
         tabBScanUrlsOk &&
         withSource &&
         all200 &&
@@ -471,7 +551,7 @@ async function main() {
         activeReflectsBoxB &&
         boxLocked.pass,
       seeded,
-      formScans,
+      scanMatrix,
       scanHits,
       dualTab: {
         tabA_gets: tabAGets.length,

@@ -8,48 +8,30 @@
 
 ---
 
-## Sesión QA — 1 dic 2026 (continuación)
+## Sesión QA — 2 dic 2026 (continuación desde `e0d9ffb`)
 
 ### Estado inicial
 
 | Comprobación | Resultado |
 |--------------|-----------|
 | `git rev-parse HEAD` | **e0d9ffb** |
-| Cambios ajenos al incidente | Sin stage (ont-runs, gate, etc. siguen unstaged) |
-| Docker `docker info` (inicial) | **BLOQUEADO** — `dockerDesktopLinuxEngine` no disponible |
-| Docker tras arranque Desktop | **PASS** — Server 29.2.0, 30 containers |
-| `assert-isolated-supabase-target` | **PASS** — `tc-erp-isolated-verify`, API **54331**, DB **54332** |
+| Next aislado `:3001` | **200** `/api/health` |
+| Supabase aislado | API **54331**, DB **54332** (`.env.isolated.qa`) |
 
-### Comandos ejecutados
+### Comandos ejecutados (esta sesión)
 
 ```powershell
-# PX automatizado (e0d9ffb)
-npx vitest run --project jsdom "src/app/(erp)/recepcion/hooks/usePxBoxSavedPrediagFlags.test.tsx"
-
-# Stack aislado + migración 299
-powershell -File scripts/assert-isolated-supabase-target.ps1 -Workdir supabase/isolated
-npm run supabase:isolated:reset
-# Evidencia: .tmp-incident-qa-299-reset.log → línea:
-#   Applying migration 299_emit_domain_event_single_signature.sql...
-
-# Firma única en PG
-psql -h 127.0.0.1 -p 54332 -U postgres -d postgres -c \
-  "SELECT proname, pg_get_function_identity_arguments(p.oid) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname='public' AND proname='emit_domain_event';"
-# → 1 fila, p_correlation_id text
-
-# PostgREST emit_domain_event (service_role)
-# POST http://127.0.0.1:54331/rest/v1/rpc/emit_domain_event
-# → UUID 758d192b-d733-4746-9dbe-4c161b1ccd52 (sin PGRST203)
-
-# CAC — RPC clasificación + reintento (mismo correlationId, mismo serial)
-$env:ISOLATED_SUPABASE_URL='http://127.0.0.1:54331'
-$env:ISOLATED_SUPABASE_ANON_KEY='<anon local>'
+# Variables aisladas
+Get-Content .env.isolated.qa | ForEach-Object { ... }  # ver sesión anterior
 $env:CLASSIFY_FULL_DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:54332/postgres'
-npx tsx scripts/qa/incident-cac-classify-isolated.mts
+$env:LAB_GATE_E2E_BASE_URL='http://127.0.0.1:3001'
 
-# UI aislado (no completada sesión manual)
-npm run dev:isolated   # → http://127.0.0.1:3001
+npx tsx scripts/qa/incident-px-two-tabs-isolated.mts
+npx tsx scripts/qa/incident-next-classify-api.mts
+npx tsx scripts/qa/incident-reconciliation-synthetic-isolated.mts
 ```
+
+Evidencia JSON local (no commitear): `.tmp-incident-px-two-tabs.json`, `.tmp-incident-next-classify.json`, `.tmp-incident-recon-synth.json`.
 
 ---
 
@@ -57,48 +39,100 @@ npm run dev:isolated   # → http://127.0.0.1:3001
 
 | # | Área | Prueba | Resultado | Evidencia |
 |---|------|--------|-----------|-----------|
-| 1 | **299** | `supabase:isolated:reset` aplica **299** | **PASS** | Log confirma `299_emit_domain_event_single_signature.sql` |
-| 2 | **299** | `normalize_equipment_serial` en reset previo | **PASS** | `20261022180000_ensure_normalize_equipment_serial` aplicada (sin error) |
-| 3 | **299** | Una sola firma `emit_domain_event`, 5.º arg `text` | **PASS** | 1 fila en `pg_proc` |
-| 4 | **PostgREST** | RPC `emit_domain_event` sin ambigüedad | **PASS** | HTTP 200 + UUID retornado |
-| 5 | **PX** | Tests hook (3) debounce / source / caja | **PASS** | 3/3 vitest jsdom |
-| 6 | **PX** | Dos pestañas + conteo GET manual | **PENDIENTE** | Requiere sesión Recepción PX en :3001 (credenciales operador no automatizadas en esta sesión) |
-| 7 | **CAC** | `POST /api/v1/backoffice/classify-equipment-batch` (Next) | **PENDIENTE** | No ejecutado; flujo cubierto vía RPC PostgREST + GoTrue (véase 8) |
-| 8 | **CAC** | Clasificación guardada + evento dominio | **PASS** | Script QA: `osAfterFirst: 1`, `domainEventsAfterFirst: 2` |
-| 9 | **CAC** | Reintento mismo lote/correlationId | **PASS** parcial | `osCountMainSerial` permanece **1** (sin OS duplicada); `domainEvents` **2 → 3** (+1 evento) — **no idempotente en eventos** |
-| 10 | **CAC** | Emisión TS tras RPC fallida (simulación) | **PENDIENTE** | Fase posterior; riesgo documentado abajo |
-| 11 | **Conciliación prod** | SQL solo lectura | **PENDIENTE** | No ejecutar en prod en esta sesión |
+| 1 | **299** | Migración + `emit_domain_event` (sesión previa) | **PASS** | Sin regresión en esta sesión |
+| 2 | **PX** | Vitest hook debounce / caja / `source` | **PASS** | **3/3** jsdom (`usePxBoxSavedPrediagFlags.test.tsx`) |
+| 3 | **PX** | Endpoint `:3001` — dos clientes HTTP + `source=px_box_saved_flags` | **PASS** | tab-A **8** + tab-B **6** GET **200** (14 total); **los 14 GET del script no miden debounce** (sin hook montado) |
+| 4 | **PX** | Dos pestañas reales UI con `usePxBoxSavedPrediagFlags` | **PENDIENTE** | Requiere operador en Recepción PX; vitest cubre coalescing **450 ms** |
+| 5 | **CAC** | `POST /api/v1/backoffice/classify-equipment-batch` — persistencia | **PASS** | HTTP **200**; OS creada (`QA-NEXT-852899`) |
+| 6 | **CAC** | Reintento mismo body/`correlationId` — idempotencia OS | **PASS** | OS por serial: **1 → 1** |
+| 7 | **CAC** | Reintento — idempotencia eventos | **FAIL** | `domain_events`: **5 → 9**; ver tabla de duplicados abajo |
+| 8 | **CAC** | RPC directo + reintento (sesión previa) | **PASS** parcial | OS estable; eventos **2→3** |
+| 9 | **Conciliación** | SQL v2 + prueba sintética aislada | **PASS** | `gapRows: 1`, `stillFlagsMissingSeries: true` |
+| 10 | **Conciliación prod** | Ejecución ventana prod | **PENDIENTE** | No ejecutar sin aprobación |
 
 ---
 
-## CAC — detalle reintento (`correlationId` ejemplo `qa-incident-1796175198962`)
+## Eventos CAC — tipos canónicos (código)
 
-| Métrica | Antes | Tras 1.er RPC | Tras reintento |
-|---------|-------|---------------|----------------|
-| `service_orders` (snapshot) | 0 | 1 | 1 |
-| OS con serial `QA-INC-001` | 0 | 1 | **1** |
-| `domain_events` (classified / batch, mismo correlation) | 0 | 2 | **3** |
+| Origen | `event_type` | `aggregate_type` | `aggregate_id` |
+|--------|----------------|------------------|----------------|
+| SQL `classify_equipment_batch_tx` | `equipment.classified` | `service_order` | OS uuid |
+| SQL cierre lote | `equipment.batch_classified` | `reception` | reception uuid |
+| TS `auditClassifiedSeries` | `cac.series.classified` | `series` | series uuid |
+| TS `auditClassifyBatchCompleted` | `cac.classify.batch_completed` | `reception` | reception uuid |
 
-**Conclusión:** la persistencia de clasificación es estable en reintento; los eventos de dominio **pueden duplicarse** si se repite el RPC con el mismo correlation/serial (limitación previa al parche 299; mitigación transaccional TS+SQL — fase posterior).
-
----
-
-## PX — comportamiento validado (automático)
-
-| Escenario | Solicitudes GET esperadas | Test |
-|-----------|---------------------------|------|
-| Ráfaga de ids &lt; 520 ms | ≤ 2 | **PASS** |
-| `source=px_box_saved_flags` | presente en query | **PASS** |
-| Cambio de `boxScopeKey` con respuesta lenta | estado = caja nueva | **PASS** |
-
-Comparativa con `31e5b402`: sin hook, **~1 GET por escaneo**; con `e0d9ffb`, burst acotado por debounce **450 ms**.
+Los eventos de **lote** (`equipment.batch_classified`, `cac.classify.batch_completed`) **no** sustituyen `equipment.classified` ni `cac.series.classified` por unidad (validado en script sintético).
 
 ---
 
-## Riesgo residual (sin cambio en e0d9ffb)
+## PX — sesión `:3001` (script `incident-px-two-tabs-isolated.mts`)
 
-- Clasificación SQL en transacción; emisión TS/Audit (`emitCacDomainEvent`) **después** del RPC — fallo TS puede dejar hueco de evento CAC cliente aunque SQL haya commitido (fase posterior: outbox en misma unidad).
-- Reintento de lote: OS no duplica en prueba; eventos sí pueden incrementar.
+| Escenario | GET tab-A | GET tab-B | `source=px_box_saved_flags` | Notas |
+|-----------|-----------|-----------|----------------------------|--------|
+| Ráfaga misma caja BOX-1 | 8 | 6 | **14/14** | HTTP 200; último escaneo reflejado en última URL |
+| Cambio BOX-A → BOX-B (tab-A) | 2 | — | **2/2** | Último id `e0000000-…00000200` (BOX-B) |
+
+Comparativa con `31e5b402`: sin hook, ~1 GET/escaneo en UI; con `e0d9ffb` el hook acota por pestaña (**vitest ≤2 GET/tab en ráfaga &lt;520 ms**).
+
+**Importante:** el script `incident-px-two-tabs-isolated.mts` solo cuenta GET HTTP; **no** monta `usePxBoxSavedPrediagFlags`. Los **14 GET** (8+6) **no** son evidencia de debounce en UI — queda **PENDIENTE** validación en dos pestañas de navegador reales.
+
+---
+
+## CAC — `POST` Next + reintento (`correlationId` `qa-next-api-1796175852899`)
+
+| Métrica | Antes | Tras 1.er POST | Tras reintento |
+|---------|-------|----------------|----------------|
+| HTTP status | — | **200** | **200** |
+| OS serial `QA-NEXT-852899` | 0 | **1** | **1** |
+| Filas `domain_events` (corr. `qa-next-api-1796175852899%`) | 0 | **5** | **9** |
+
+**Tras 1.er POST (orden):**
+
+1. `equipment.batch_classified` → reception  
+2. `equipment.classified` → service_order (`0ecb8380-…`)  
+3. `cac.series.classified` → series (×2 series del lote)  
+4. `cac.classify.batch_completed` → reception  
+
+`correlation_id` efectivo en RPC/TS: `qa-next-api-1796175852899:u1` (sufijo por unidad en runner).
+
+**Reintento:** mismo payload y `correlationId` → persistencia **idempotente** (misma OS `0ecb8380-eeaa-48ba-932c-8b09dfae0667`); **sin** segunda fila `equipment.classified` (reutilización SQL). Emisión TS/SQL de lote **sí** repite → **+4** filas en `domain_events`.
+
+| Idempotencia | Resultado |
+|--------------|-----------|
+| **OS / clasificación persistida** | **PASS** — **1 → 1** |
+| **Eventos dominio** | **FAIL** — **5 → 9** |
+
+**Cuatro eventos duplicados en reintento** (mismo `correlation_id` `qa-next-api-1796175852899:u1`, segunda ocurrencia tras el 1.er POST):
+
+| `event_type` | `aggregate_type` | `aggregate_id` |
+|--------------|------------------|----------------|
+| `equipment.batch_classified` | `reception` | `10000000-0000-4000-8000-000000000001` |
+| `cac.series.classified` | `series` | `8886a598-faed-4c6f-9f20-dd74c035ccf5` |
+| `cac.series.classified` | `series` | `617aac5f-825b-4d1a-8d84-17ff0228947b` |
+| `cac.classify.batch_completed` | `reception` | `10000000-0000-4000-8000-000000000001` |
+
+**No duplicado en reintento:** `equipment.classified` / `service_order` / `0ecb8380-eeaa-48ba-932c-8b09dfae0667` (permanece en **1** fila).
+
+Corrección de idempotencia de eventos: **siguiente cambio** (fuera de este commit de evidencia).
+
+---
+
+## Conciliación producción (solo lectura — NO ejecutar sin ventana)
+
+SQL v2: [`docs/audits/sql/incident-classify-reconciliation-readonly.sql`](sql/incident-classify-reconciliation-readonly.sql)
+
+- **Total:** query `gaps` con conteos `missing_equipment_classified` / `missing_cac_series_classified`.  
+- **Detalle paginable:** descomentar bloque `LIMIT/OFFSET` en el mismo archivo.  
+- **Prod:** ejecución **PENDIENTE**.
+
+Prueba sintética aislada (`incident-reconciliation-synthetic-isolated.mts`): insertar solo `equipment.batch_classified` + `cac.classify.batch_completed` + `equipment.classified` → sigue reportando hueco de **`cac.series.classified`** (`pass: true`).
+
+---
+
+## Riesgo residual
+
+- Emisión TS tras RPC en transacciones distintas (outbox — fase posterior).  
+- Reintento de lote (HTTP o RPC): OS estable; **eventos duplicables**.
 
 ---
 
@@ -106,51 +140,23 @@ Comparativa con `31e5b402`: sin hook, **~1 GET por escaneo**; con `e0d9ffb`, bur
 
 | Gate | Estado |
 |------|--------|
-| Migración **299** en Supabase aislado | **PASS** |
-| PostgREST `emit_domain_event` | **PASS** |
-| PX automatizado | **PASS** |
-| PX manual (2 pestañas) | **PENDIENTE** |
-| CAC vía API HTTP Next | **PENDIENTE** |
-| CAC RPC + eventos + reintento | **PASS** con limitación en duplicado de eventos |
+| **299** + PostgREST | **PASS** (sesión previa) |
+| PX vitest **3/3** + endpoint dos clientes HTTP | **PASS** |
+| PX dos pestañas UI con hook | **PENDIENTE** |
+| CAC Next — persistencia + idempotencia OS | **PASS** (**1 → 1**) |
+| CAC Next — idempotencia eventos | **FAIL** (**5 → 9**) |
+| Conciliación SQL v2 (sintético) | **PASS** |
+| Conciliación SQL v2 (prod) | **PENDIENTE** |
 
-### Veredicto: **SOLO QA** (no candidato a producción completo aún)
+### Veredicto: **SOLO QA**
 
-- **Aplicación (Vercel):** despliegue posible en **QA/preview** con `e0d9ffb`; producción **no** hasta PX manual (2 pestañas) y, si aplica, `POST classify-equipment-batch` en :3001.
-- **Migración 299 en producción:** **no** — validada solo en aislado; requiere ventana aprobada.
-- **Conciliación prod:** SQL preparado abajo; **no ejecutar** sin ventana.
+**Bloqueante exacto para producción:** reintento del mismo lote vía `POST /api/v1/backoffice/classify-equipment-batch` duplica **4** eventos de dominio (`equipment.batch_classified`, `cac.series.classified` ×2, `cac.classify.batch_completed`) aunque la OS no se duplique — no desplegar a producción hasta corregir idempotencia de eventos (próximo cambio) o acordar política de reintento.
+
+Además **PENDIENTE:** PX en dos pestañas reales con hook montado; ejecución conciliación SQL v2 en prod.
 
 ---
 
-## Conciliación producción (solo lectura — NO ejecutar sin ventana)
-
-```sql
-WITH classified AS (
-  SELECT s.id AS series_id, s.serial_number, so.id AS os_id, so.reception_id, so.created_at
-  FROM public.service_orders so
-  JOIN public.series s ON s.id = so.main_series_id
-  WHERE so.created_at >= timestamptz '2026-12-01 00:00:00-06'
-    AND so.created_at <  timestamptz '2026-12-02 00:00:00-06'
-    AND so.reception_id IS NOT NULL
-),
-events AS (
-  SELECT aggregate_id
-  FROM public.domain_events
-  WHERE event_type IN (
-    'equipment.classified',
-    'cac.equipment.classified',
-    'cac.series.classified',
-    'cac.classify.batch_completed'
-  )
-    AND occurred_at >= timestamptz '2026-12-01 00:00:00-06'
-)
-SELECT c.serial_number, c.os_id, c.reception_id, c.created_at
-FROM classified c
-LEFT JOIN events e
-  ON e.aggregate_id IN (c.os_id::text, c.series_id::text, c.reception_id::text)
-WHERE e.aggregate_id IS NULL
-ORDER BY c.created_at DESC
-LIMIT 500;
-```
+## Anexo — verificación firma `emit_domain_event` (aislado)
 
 ```sql
 SELECT proname, pg_get_function_identity_arguments(oid) AS args

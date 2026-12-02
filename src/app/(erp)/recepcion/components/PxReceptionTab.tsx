@@ -13,6 +13,7 @@ export const PxReceptionTab = (props: any) => {
     useIncrementalCapture, pxInProgressList, isLoadingIncrementalResume,
     onResumePxReception, onDiscardEmptyPxReceptions, isReceptionStarted, isSubmittingPX, finalizeProgress, lastSavedAt,
     incrementalReceptionId, boxMetaByCode, closedBoxes, handleFinalizePX,
+    refreshPrediagReadiness,
     handleAddSN_PX, currentEntry, setCurrentEntry, currentScans, setCurrentScans,
     systemTechnologies, filteredBrands, filteredModels, systemModels,
   } = props;
@@ -356,6 +357,7 @@ export const PxReceptionTab = (props: any) => {
       targetBox={targetBox}
       totalExpected={totalExpected}
       useIncrementalCapture={useIncrementalCapture}
+      refreshPrediagReadiness={refreshPrediagReadiness}
     />
   );
 };

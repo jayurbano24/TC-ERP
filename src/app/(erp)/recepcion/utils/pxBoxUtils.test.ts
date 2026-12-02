@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { validatePxIncrementalFinalizeReadiness } from './pxBoxUtils';
+import { applyPxPrediagFinalizeGate, validatePxIncrementalFinalizeReadiness } from './pxBoxUtils';
 
 describe('validatePxIncrementalFinalizeReadiness', () => {
   it('bloquea una caja con todas las unidades rechazadas por OS abierta', () => {
@@ -38,6 +38,26 @@ describe('validatePxIncrementalFinalizeReadiness', () => {
       boxCodes: ['PX-01'],
       totalCaptured: 15,
     });
+  });
+
+  it('bloquea finalizar si faltan pre-diagnósticos', () => {
+    const base = validatePxIncrementalFinalizeReadiness(
+      {
+        'PX-01': { captured_count: 2, status: 'cerrada' },
+      },
+      ['PX-01'],
+    );
+    expect(base.ok).toBe(true);
+    const gated = applyPxPrediagFinalizeGate(base, {
+      missingCount: 1,
+      sampleSerials: ['SN001'],
+    });
+    expect(gated.ok).toBe(false);
+    if (!gated.ok) {
+      expect(gated.reason).toContain('Recepción PX');
+      expect(gated.reason).toContain('pre-diagnóstico');
+      expect(gated.reason).toContain('SN001');
+    }
   });
 
   it('no contabiliza rechazadas como unidades recibidas', () => {

@@ -28,6 +28,7 @@ import {
   executeStartReception,
 } from '@/modules/recepcion/application/px/pxReceptionCommands';
 import { executePxScanSubmit } from '@/modules/recepcion/application/px/pxScanSubmit';
+import { usePxReceptionPrediagReadiness } from './usePxReceptionPrediagReadiness';
 
 const LEGACY_STORAGE_KEY = 'tc_erp_px_reception_state';
 
@@ -79,6 +80,11 @@ export function useReceptionPXIncremental({
   const operatorIdRef = useRef<string | null>(null);
   const [isScanning] = useState(false);
   const [finalizeProgress, setFinalizeProgress] = useState<PxFinalizeProgress | null>(null);
+
+  const { prediagGate, refreshPrediagReadiness } = usePxReceptionPrediagReadiness(
+    isReceptionStarted && Boolean(incrementalReceptionId),
+    incrementalReceptionId,
+  );
 
   operatorIdRef.current = operatorId;
 
@@ -416,6 +422,8 @@ export function useReceptionPXIncremental({
     onDeleteBoxIncremental,
     handleFinalizePXIncremental,
     finalizeProgress,
+    prediagGate,
+    refreshPrediagReadiness,
     refreshSnapshot: () => session.refresh('EXPLICIT_REFRESH'),
   };
 }

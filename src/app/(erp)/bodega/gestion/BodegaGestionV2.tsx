@@ -37,7 +37,7 @@ import {
   Download,
   FileText,
 } from 'lucide-react';
-import { getInventoryBoxes, transferBoxesToArea, transferBoxesToAreaInBatches, startOrAppendBodegaScan, finalizeBodegaScan, listInProgressBodegaBoxes, requestBoxDeletion, addSeriesToBox, dispatchBoxFromWarehouse, dispatchSpecificSeries, transferSpecificSeriesToArea, canScanSeriesIntoWarehouse, resolveBoxDisplayStatus, resolveBoxListCapacity, isWarehouseScanInProgress, getBoxHistory, expandSelectedSeriesForOs } from '@/modules/inventario/client/warehouseBoxes';
+import { getInventoryBoxes, transferBoxesToArea, transferBoxesToAreaInBatches, startOrAppendBodegaScan, finalizeBodegaScan, listInProgressBodegaBoxes, requestBoxDeletion, addSeriesToBox, dispatchBoxFromWarehouse, dispatchSpecificSeries, transferSpecificSeriesToArea, canScanSeriesIntoWarehouse, assertCacWarehousePrediagForSeries, resolveBoxDisplayStatus, resolveBoxListCapacity, isWarehouseScanInProgress, getBoxHistory, expandSelectedSeriesForOs } from '@/modules/inventario/client/warehouseBoxes';
 import {
   downloadWarehouseBoxSeriesExcel,
   downloadWarehouseBoxSeriesPdf,
@@ -1068,6 +1068,12 @@ export default function BodegaGestionV2({
       siblingSeries = [mainSeries.serial_number];
     }
 
+    const prediagGate = await assertCacWarehousePrediagForSeries(supabase, siblingSeries);
+    if (!prediagGate.ok) {
+      notify.warning('Pre-diagnóstico CAC pendiente', { description: prediagGate.error, duration: 0 });
+      return;
+    }
+
     // Parsear metadatos — agencia desde reception_guides.agency si disponible (Fase 4)
     const notes = mainSeries.receptions?.notes || '';
     const piloto = notes.split('Piloto: ')[1]?.split('\n')[0]?.trim() || '---';
@@ -1379,6 +1385,12 @@ export default function BodegaGestionV2({
       }
     } else {
       siblingSeries = [mainSeries.serial_number];
+    }
+
+    const prediagGate = await assertCacWarehousePrediagForSeries(supabase, siblingSeries);
+    if (!prediagGate.ok) {
+      notify.warning('Pre-diagnóstico CAC pendiente', { description: prediagGate.error, duration: 0 });
+      return;
     }
 
     // Parsear metadatos — agencia desde reception_guides.agency si disponible (Fase 4)

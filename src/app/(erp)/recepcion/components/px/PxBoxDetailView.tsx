@@ -51,7 +51,7 @@ export const PxBoxDetailView = (props: any) => {
     lastSavedAt, progressPct, received, scannedSerialUpperSet,
     scannedSeries, setCurrentEntry, setCurrentScans, systemModels,
     systemTechnologies, targetBox, totalExpected,
-    useIncrementalCapture, guideData,
+    useIncrementalCapture, guideData, refreshPrediagReadiness,
   } = props;
   const rejected = boxMeta?.rejected_count ?? 0;
 
@@ -722,6 +722,7 @@ export const PxBoxDetailView = (props: any) => {
                     setPrediagBatch(null);
                     setPrediagPick(new Set());
                     void refreshSavedPrediag();
+                    void refreshPrediagReadiness?.();
                   }}
                 />
               ) : null}

@@ -4,6 +4,10 @@ import { v5 as uuidv5 } from "uuid";
 import { BATCH_LIMITS } from "@/shared/constants/batchLimits";
 import { transferBoxesToWorkshopViaApi } from "@/lib/api/warehouseTransfer";
 import { formatWarrantyProfileRequiredError } from "@/modules/warranty/domain/warrantyPolicy";
+import {
+  CAC_WAREHOUSE_PREDIAG_MESSAGE,
+  isOperatorPrediagnosticoComplete,
+} from '@/modules/backoffice/prediagnostico/warehousePrediagGate';
 
 function mapWarehouseRpcError(message: string): string {
   return formatWarrantyProfileRequiredError(message);
@@ -191,6 +195,74 @@ export function isSeriesPendingWarehouseIngreso(seriesStatus?: string | null): b
 
 export function isSeriesInCentralWarehouse(seriesStatus?: string | null): boolean {
   return seriesStatus === 'in_central_warehouse';
+}
+
+function mapWarehousePrediagIngresoError(message: string): string {
+  if (message.includes('PREDIAG_REQUIRED_CAC')) {
+    return message.replace(/^.*PREDIAG_REQUIRED_CAC:\s*/i, '');
+  }
+  return message;
+}
+
+function isSeriesAwaitingCacWarehousePrediag(seriesStatus?: string | null): boolean {
+  const st = String(seriesStatus ?? '').toLowerCase();
+  return (
+    st === 'recepcionado_bodega_general' ||
+    st === 'pendiente_ingreso_bodega' ||
+    st === 'in_validation'
+  );
+}
+
+/** CAC: bloquea ingreso físico a Bodega si la OS no tiene prediagnóstico operador. */
+export async function assertCacWarehousePrediagForSeries(
+  supabase: SupabaseClient,
+  serialNumbers: string[],
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const unique = [...new Set(serialNumbers.map((s) => s.trim().toUpperCase()).filter(Boolean))];
+  if (unique.length === 0) return { ok: true };
+
+  const { data: seriesRows, error } = await supabase
+    .from('series')
+    .select('serial_number, current_status, service_order_id, service_orders(os_label, main_serial)')
+    .in('serial_number', unique);
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  const awaiting = (seriesRows || []).filter(
+    (row) => row.service_order_id && isSeriesAwaitingCacWarehousePrediag(row.current_status),
+  );
+  if (awaiting.length === 0) return { ok: true };
+
+  const osIds = [...new Set(awaiting.map((row) => String(row.service_order_id)))];
+  const { data: prediagRows, error: prediagError } = await supabase
+    .from('prediagnosticos')
+    .select('service_order_id, dictamen, clase_carcasa, observaciones')
+    .in('service_order_id', osIds);
+
+  if (prediagError) {
+    return { ok: false, error: prediagError.message };
+  }
+
+  const byOs = new Map((prediagRows || []).map((row) => [String(row.service_order_id), row]));
+  const labels: string[] = [];
+
+  for (const row of awaiting) {
+    const osId = String(row.service_order_id);
+    if (isOperatorPrediagnosticoComplete(byOs.get(osId))) continue;
+    const rel = row.service_orders as { os_label?: string; main_serial?: string } | null;
+    const label = rel?.os_label || rel?.main_serial || row.serial_number;
+    if (!labels.includes(label)) labels.push(label);
+  }
+
+  if (labels.length === 0) return { ok: true };
+
+  const sample = labels.slice(0, 3).join(', ');
+  return {
+    ok: false,
+    error: `${CAC_WAREHOUSE_PREDIAG_MESSAGE} Pendientes: ${sample}${labels.length > 3 ? ` (+${labels.length - 3})` : ''}.`,
+  };
 }
 
 export function canScanSeriesIntoWarehouse(
@@ -859,6 +931,12 @@ export async function createBoxWithSeries(boxData: any, seriesNumbers: string[])
 
   if (boxError) return { error: boxError.message };
 
+  const prediagGate = await assertCacWarehousePrediagForSeries(supabase, uniqueSeries);
+  if (!prediagGate.ok) {
+    await supabase.from('boxes').update({ rack_location: 'ELIMINADO' }).eq('id', box.id);
+    return { error: prediagGate.error };
+  }
+
   // 2. Link series to this box and update their status
   const { data: linked, error: seriesError } = await supabase
     .from('series')
@@ -871,7 +949,7 @@ export async function createBoxWithSeries(boxData: any, seriesNumbers: string[])
 
   if (seriesError) {
     await supabase.from('boxes').update({ rack_location: 'ELIMINADO' }).eq('id', box.id);
-    return { error: seriesError.message };
+    return { error: mapWarehousePrediagIngresoError(seriesError.message) };
   }
 
   if (!linked?.length) {
@@ -923,6 +1001,9 @@ export async function addSeriesToBox(boxId: string, seriesNumbers: string[]) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) return { error: "Supabase not configured" };
 
+  const prediagGate = await assertCacWarehousePrediagForSeries(supabase, seriesNumbers);
+  if (!prediagGate.ok) return { error: prediagGate.error };
+
   const { data: linked, error: seriesError } = await supabase
     .from('series')
     .update({ 
@@ -932,7 +1013,10 @@ export async function addSeriesToBox(boxId: string, seriesNumbers: string[]) {
     .in('serial_number', seriesNumbers)
     .select('id, service_order_id');
 
-  if (seriesError) return { error: seriesError.message };
+  if (seriesError) {
+    const msg = mapWarehousePrediagIngresoError(seriesError.message);
+    return { error: msg };
+  }
 
   if (linked?.length) {
     await syncSapTransferIngresadoForSeries(

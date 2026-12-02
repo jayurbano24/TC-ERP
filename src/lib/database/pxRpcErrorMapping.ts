@@ -117,6 +117,12 @@ export function mapRpcCaptureError(
   if (msg.includes('RECEPTION_EMPTY')) {
     return 'No hay equipos capturados para finalizar.';
   }
+  if (msg.includes('PREDIAG_REQUIRED_CAC')) {
+    return msg.replace(/^.*PREDIAG_REQUIRED_CAC:\s*/i, '');
+  }
+  if (msg.includes('PREDIAG_REQUIRED')) {
+    return msg.replace(/^.*PREDIAG_REQUIRED:\s*/i, '');
+  }
 
   if (
     parsed.code === 'CAPTURE_TIMEOUT' ||

@@ -105,6 +105,35 @@ export async function savePxEquipmentPrediagnosticoBatch(
   }
 }
 
+export type PxReceptionPrediagReadiness = {
+  ok: boolean;
+  missingCount: number;
+  sampleSerials: string[];
+};
+
+export async function loadPxReceptionPrediagReadiness(
+  supabase: SupabaseClient,
+  receptionId: string,
+): Promise<PxReceptionPrediagReadiness> {
+  const { data, error } = await supabase.rpc('px_reception_prediag_readiness', {
+    p_reception_id: receptionId,
+  });
+  if (error) {
+    throw new Error(error.message);
+  }
+  const payload = (data as Record<string, unknown> | null) ?? {};
+  const sampleRaw = payload.sample_serials;
+  const sampleSerials = Array.isArray(sampleRaw)
+    ? sampleRaw.map((s) => String(s))
+    : [];
+  const missingCount = Number(payload.missing_count ?? 0);
+  return {
+    ok: Boolean(payload.ok ?? missingCount === 0),
+    missingCount,
+    sampleSerials,
+  };
+}
+
 export async function listPxEquipmentPrediagnosticoFlags(
   supabase: SupabaseClient,
   equipmentIds: string[]

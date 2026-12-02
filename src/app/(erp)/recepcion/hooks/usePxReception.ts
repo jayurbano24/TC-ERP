@@ -10,7 +10,9 @@ import {
   getPxBoxStats,
   validatePxFinalizeReadiness,
   validatePxIncrementalFinalizeReadiness,
+  applyPxPrediagFinalizeGate,
   canCreateNewPxBox,
+  type PxPrediagFinalizeGate,
 } from '../utils/pxBoxUtils';
 
 /**
@@ -30,8 +32,9 @@ export function usePxReception(props: any) {
   pxInProgressList, onResumePxReception, isLoadingIncrementalResume, incrementalReceptionId,
   boxMetaByCode, onAcquireBoxLock, onAdjustBoxQuantity, onCloseBoxIncremental,
   onReopenBoxIncremental, onSaveHeaderIncremental, currentOperatorId,
-  onDeleteEquipmentIncremental, onDeleteBoxIncremental
-  } = props;
+  onDeleteEquipmentIncremental, onDeleteBoxIncremental,
+  prediagGate,
+  } = props as typeof props & { prediagGate?: PxPrediagFinalizeGate | null };
 
   const [activeBoxNum, setActiveBoxNum] = useState<number>(1);
   const [viewMode, setViewMode] = useState<'dashboard' | 'box_detail'>('dashboard');
@@ -406,10 +409,14 @@ export function usePxReception(props: any) {
   const boxLimitReached = useIncrementalCapture
     ? !canCreateNewPxBox(boxMetaByCode || {}, guideData.totalCajasEsperadas ?? getPxBoxesDefault()).ok
     : false;
-  const finalizeCheck =
+  const finalizeBaseCheck =
     useIncrementalCapture && boxMetaByCode && Object.keys(boxMetaByCode).length > 0
       ? validatePxIncrementalFinalizeReadiness(boxMetaByCode, closedBoxes, scannedSeries)
       : validatePxFinalizeReadiness(manifestItems, scannedSeries, closedBoxes);
+  const finalizeCheck =
+    useIncrementalCapture && prediagGate
+      ? applyPxPrediagFinalizeGate(finalizeBaseCheck, prediagGate)
+      : finalizeBaseCheck;
   const canFinalize = finalizeCheck.ok;
   const openBoxCount = activeBoxCodes.filter((b) => {
     if (useIncrementalCapture && boxMetaByCode?.[b]) {

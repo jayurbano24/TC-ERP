@@ -168,6 +168,32 @@ export function validatePxIncrementalFinalizeReadiness(
   return { ok: true, boxCodes, totalCaptured };
 }
 
+export type PxPrediagFinalizeGate = {
+  missingCount: number;
+  sampleSerials: string[];
+};
+
+/** Bloquea finalizar a bodega si hay equipos activos sin pre-diagnóstico. */
+export function applyPxPrediagFinalizeGate<T extends { ok: true } | { ok: false; reason: string }>(
+  base: T,
+  prediag: PxPrediagFinalizeGate | null | undefined,
+): T | { ok: false; reason: string } {
+  if (!base.ok) return base;
+  if (!prediag || prediag.missingCount <= 0) return base;
+
+  const sample =
+    prediag.sampleSerials.length > 0
+      ? ` (ej. ${prediag.sampleSerials.slice(0, 3).join(', ')})`
+      : '';
+  return {
+    ok: false,
+    reason:
+      `Recepción PX: hay ${prediag.missingCount} equipo(s) sin pre-diagnóstico${sample}. ` +
+      'Abra cada caja cerrada y use el panel Pre-diagnóstico por equipo (no es el flujo CAC/OS). ' +
+      'Luego finalice a Bodega.',
+  };
+}
+
 export function canCreateNewPxBox(
   boxMetaByCode: Record<string, unknown>,
   totalCajasEsperadas: number

@@ -5,7 +5,6 @@ import type {
   ClassifyBatchResult,
   ClassifyUnitSkipError,
 } from '../../domain/types/equipment-unit.types';
-import { auditClassifiedSeries, auditClassifyBatchCompleted } from '../audit';
 import { chunkClassifyUnits } from './classify-equipment-batch-chunk';
 import {
   CLASSIFY_TIMEOUT_SAFE_MESSAGE,
@@ -47,23 +46,8 @@ export async function mapClassifyRpcPayload(
   const unitsProcessed = Number(payload?.units_processed ?? serviceOrders.length);
   const unitsSkipped = Number(payload?.units_skipped ?? skippedErrors.length);
 
-  await auditClassifiedSeries(
-    seriesIds,
-    params.sapTransferId,
-    params.registeredBy,
-    correlationId,
-  );
-
-  if (serviceOrders.length > 0) {
-    await auditClassifyBatchCompleted({
-      receptionId: params.receptionId,
-      sapTransferId: params.sapTransferId,
-      unitsCount: serviceOrders.length,
-      seriesCount: seriesIds.length,
-      registeredBy: params.registeredBy,
-      correlationId,
-    });
-  }
+  // Eventos de dominio cac.* se emiten en classify_equipment_batch_tx (migración 303+).
+  // Next conserva solo reconciliación de payload; no duplica emit_domain_event post-commit.
 
   const partialError =
     skippedErrors.length > 0

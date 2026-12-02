@@ -1,72 +1,127 @@
 # Incidente Vercel — 1 dic 2026 (PX + Backoffice CAC)
 
-**Referencia tráfico prod:** commit `31e5b402` (no es parche PX; fue export bodega).  
-**Invocaciones ~5 800:** volumen **total del proyecto** en la ventana del incidente; atribución histórica por ruta en Vercel **pendiente**. Distinguir: *registros de log* (líneas repetidas) vs *solicitudes HTTP únicas* vs *invocaciones serverless*.
+**Revisión validada en código:** `e0d9ffb` (`fix(tc-erp): agrupar consultas PX y corregir emision de eventos CAC`).  
+**Rama:** `audit/architecture-integrity-2026-10-29`. Sin push/deploy/prod.
+
+**Referencia tráfico prod:** `31e5b402` (export bodega; no es parche PX).  
+**~5 800 invocaciones:** total proyecto; atribución por ruta en Vercel **pendiente** (usar `source=px_box_saved_flags` en tráfico futuro).
 
 ---
 
-## Causa raíz (código)
+## Sesión QA — 1 dic 2026 (continuación)
 
-| Síntoma | Causa en repo | Corrección |
-| :--- | :--- | :--- |
-| Ráfaga `GET …/px/prediagnostico` 200 | `PxBoxDetailView` relanzaba consulta en cada cambio de `equipmentIdsInBox` | `usePxBoxSavedPrediagFlags`: debounce **450 ms**, single-flight, refresco diferido, `boxScopeKey` + generación para ignorar respuestas tardías |
-| 73 errores `emit_domain_event` | Posible overload `p_correlation_id` (text vs uuid) en PostgREST + auditoría CAC usando cliente browser en API | **299** firma única; `String(correlationId)`; `emitCacDomainEvent` → `emitDomainEventServer` en servidor |
+### Estado inicial
 
----
+| Comprobación | Resultado |
+|--------------|-----------|
+| `git rev-parse HEAD` | **e0d9ffb** |
+| Cambios ajenos al incidente | Sin stage (ont-runs, gate, etc. siguen unstaged) |
+| Docker `docker info` (inicial) | **BLOQUEADO** — `dockerDesktopLinuxEngine` no disponible |
+| Docker tras arranque Desktop | **PASS** — Server 29.2.0, 30 containers |
+| `assert-isolated-supabase-target` | **PASS** — `tc-erp-isolated-verify`, API **54331**, DB **54332** |
 
-## Comandos ejecutados (validación 1 dic 2026)
+### Comandos ejecutados
 
 ```powershell
-# Destino aislado (pre-reset)
-powershell -File scripts/assert-isolated-supabase-target.ps1 -Workdir supabase/isolated
-# → Isolated target OK: tc-erp-isolated-verify / 54332, API 54331
-
-# PX — tests automatizados
+# PX automatizado (e0d9ffb)
 npx vitest run --project jsdom "src/app/(erp)/recepcion/hooks/usePxBoxSavedPrediagFlags.test.tsx"
 
-# Migración 299 (intento)
-npm run supabase:isolated:reset   # exit 1 — Docker no disponible en validador
-# Log previo (.tmp-isolated-db-reset.log): reset OK hasta 298; 299 no constaba en ese corrido
+# Stack aislado + migración 299
+powershell -File scripts/assert-isolated-supabase-target.ps1 -Workdir supabase/isolated
+npm run supabase:isolated:reset
+# Evidencia: .tmp-incident-qa-299-reset.log → línea:
+#   Applying migration 299_emit_domain_event_single_signature.sql...
+
+# Firma única en PG
+psql -h 127.0.0.1 -p 54332 -U postgres -d postgres -c \
+  "SELECT proname, pg_get_function_identity_arguments(p.oid) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname='public' AND proname='emit_domain_event';"
+# → 1 fila, p_correlation_id text
+
+# PostgREST emit_domain_event (service_role)
+# POST http://127.0.0.1:54331/rest/v1/rpc/emit_domain_event
+# → UUID 758d192b-d733-4746-9dbe-4c161b1ccd52 (sin PGRST203)
+
+# CAC — RPC clasificación + reintento (mismo correlationId, mismo serial)
+$env:ISOLATED_SUPABASE_URL='http://127.0.0.1:54331'
+$env:ISOLATED_SUPABASE_ANON_KEY='<anon local>'
+$env:CLASSIFY_FULL_DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:54332/postgres'
+npx tsx scripts/qa/incident-cac-classify-isolated.mts
+
+# UI aislado (no completada sesión manual)
+npm run dev:isolated   # → http://127.0.0.1:3001
 ```
 
 ---
 
-## Matriz de pruebas
+## Matriz de resultados (PASS / FAIL / BLOQUEADO / PENDIENTE)
 
-| Área | Prueba | Resultado |
-| :--- | :--- | :--- |
-| PX | `source=px_box_saved_flags` en URL | **PASS** (test + código) |
-| PX | Escaneos rápidos (10 ids &lt; 520 ms) → ≤2 GET | **PASS** (1–2 llamadas en test) |
-| PX | Sin paralelos misma caja (in-flight + needsRefresh) | **PASS** (revisión + test coalescencia) |
-| PX | Cambio de caja con respuesta tardía | **PASS** (abort + generación + reset estado) |
-| PX | Escenarios manuales (2 pestañas, UI) | **PENDIENTE** operador |
-| DB | `supabase:isolated:reset` + migración **299** | **BLOQUEADO** — Docker Desktop no accesible (`dockerDesktopLinuxEngine`) |
-| DB | Firma única PostgREST `emit_domain_event` | **BLOQUEADO** (depende 299 en DB) |
-| CAC | Clasificación lote API + evento + reintento sin duplicar | **BLOQUEADO** (sin stack aislado) |
-| CAC | Código `emitCacDomainEvent` / `p_correlation_id` text | **PASS** (revisión estática) |
-
-**Candidato a despliegue app (Vercel):** **Sí, con reservas** — parches PX + emisión TS listos; validar en QA con Docker.  
-**Candidato a despliegue migración 299 prod:** **No** — validación 299 **BLOQUEADA** en aislado; sin ejecución en producción.
-
----
-
-## Pre-Diagnóstico PX — comportamiento esperado
-
-- **Antes** (`31e5b402` / sin hook): ~1 GET por cambio de lista de equipos en caja.  
-- **Después:** burst de N escaneos en &lt;450 ms → **1–2** GET (debounce + posible fetch inicial al estabilizar lote); `source=px_box_saved_flags` para filtrar en logs/Vercel.
+| # | Área | Prueba | Resultado | Evidencia |
+|---|------|--------|-----------|-----------|
+| 1 | **299** | `supabase:isolated:reset` aplica **299** | **PASS** | Log confirma `299_emit_domain_event_single_signature.sql` |
+| 2 | **299** | `normalize_equipment_serial` en reset previo | **PASS** | `20261022180000_ensure_normalize_equipment_serial` aplicada (sin error) |
+| 3 | **299** | Una sola firma `emit_domain_event`, 5.º arg `text` | **PASS** | 1 fila en `pg_proc` |
+| 4 | **PostgREST** | RPC `emit_domain_event` sin ambigüedad | **PASS** | HTTP 200 + UUID retornado |
+| 5 | **PX** | Tests hook (3) debounce / source / caja | **PASS** | 3/3 vitest jsdom |
+| 6 | **PX** | Dos pestañas + conteo GET manual | **PENDIENTE** | Requiere sesión Recepción PX en :3001 (credenciales operador no automatizadas en esta sesión) |
+| 7 | **CAC** | `POST /api/v1/backoffice/classify-equipment-batch` (Next) | **PENDIENTE** | No ejecutado; flujo cubierto vía RPC PostgREST + GoTrue (véase 8) |
+| 8 | **CAC** | Clasificación guardada + evento dominio | **PASS** | Script QA: `osAfterFirst: 1`, `domainEventsAfterFirst: 2` |
+| 9 | **CAC** | Reintento mismo lote/correlationId | **PASS** parcial | `osCountMainSerial` permanece **1** (sin OS duplicada); `domainEvents` **2 → 3** (+1 evento) — **no idempotente en eventos** |
+| 10 | **CAC** | Emisión TS tras RPC fallida (simulación) | **PENDIENTE** | Fase posterior; riesgo documentado abajo |
+| 11 | **Conciliación prod** | SQL solo lectura | **PENDIENTE** | No ejecutar en prod en esta sesión |
 
 ---
 
-## Clasificación + eventos — riesgo residual (fase posterior)
+## CAC — detalle reintento (`correlationId` ejemplo `qa-incident-1796175198962`)
 
-La RPC SQL `classify_equipment_batch_tx` puede **commitar** clasificación y emitir `equipment.classified` en la misma transacción SQL. Si la emisión falla, el lote **revierte** en SQL.  
-La capa **TS** (`mapClassifyRpcPayload` → `auditClassifyBatchCompleted` / `emitCacDomainEvent`) corre **después** del RPC: un fallo ahí deja **clasificación persistida sin evento cliente/outbox vía TS** (hueco de trazabilidad). **Mitigación futura:** outbox/idempotencia en misma unidad de trabajo o reconciliación automática — **fuera de este commit**.
+| Métrica | Antes | Tras 1.er RPC | Tras reintento |
+|---------|-------|---------------|----------------|
+| `service_orders` (snapshot) | 0 | 1 | 1 |
+| OS con serial `QA-INC-001` | 0 | 1 | **1** |
+| `domain_events` (classified / batch, mismo correlation) | 0 | 2 | **3** |
+
+**Conclusión:** la persistencia de clasificación es estable en reintento; los eventos de dominio **pueden duplicarse** si se repite el RPC con el mismo correlation/serial (limitación previa al parche 299; mitigación transaccional TS+SQL — fase posterior).
+
+---
+
+## PX — comportamiento validado (automático)
+
+| Escenario | Solicitudes GET esperadas | Test |
+|-----------|---------------------------|------|
+| Ráfaga de ids &lt; 520 ms | ≤ 2 | **PASS** |
+| `source=px_box_saved_flags` | presente en query | **PASS** |
+| Cambio de `boxScopeKey` con respuesta lenta | estado = caja nueva | **PASS** |
+
+Comparativa con `31e5b402`: sin hook, **~1 GET por escaneo**; con `e0d9ffb`, burst acotado por debounce **450 ms**.
+
+---
+
+## Riesgo residual (sin cambio en e0d9ffb)
+
+- Clasificación SQL en transacción; emisión TS/Audit (`emitCacDomainEvent`) **después** del RPC — fallo TS puede dejar hueco de evento CAC cliente aunque SQL haya commitido (fase posterior: outbox en misma unidad).
+- Reintento de lote: OS no duplica en prueba; eventos sí pueden incrementar.
+
+---
+
+## Dictamen final
+
+| Gate | Estado |
+|------|--------|
+| Migración **299** en Supabase aislado | **PASS** |
+| PostgREST `emit_domain_event` | **PASS** |
+| PX automatizado | **PASS** |
+| PX manual (2 pestañas) | **PENDIENTE** |
+| CAC vía API HTTP Next | **PENDIENTE** |
+| CAC RPC + eventos + reintento | **PASS** con limitación en duplicado de eventos |
+
+### Veredicto: **SOLO QA** (no candidato a producción completo aún)
+
+- **Aplicación (Vercel):** despliegue posible en **QA/preview** con `e0d9ffb`; producción **no** hasta PX manual (2 pestañas) y, si aplica, `POST classify-equipment-batch` en :3001.
+- **Migración 299 en producción:** **no** — validada solo en aislado; requiere ventana aprobada.
+- **Conciliación prod:** SQL preparado abajo; **no ejecutar** sin ventana.
 
 ---
 
 ## Conciliación producción (solo lectura — NO ejecutar sin ventana)
-
-Identificar OS/series clasificadas sin evento de dominio en ventana del incidente:
 
 ```sql
 WITH classified AS (
@@ -97,21 +152,9 @@ ORDER BY c.created_at DESC
 LIMIT 500;
 ```
 
-Firmas RPC (post-299):
-
 ```sql
 SELECT proname, pg_get_function_identity_arguments(oid) AS args
 FROM pg_proc
 JOIN pg_namespace n ON n.oid = pronamespace
 WHERE n.nspname = 'public' AND proname = 'emit_domain_event';
--- Esperado: una fila, 5.º arg text
 ```
-
----
-
-## Pendientes producción
-
-1. Aplicar **299** en ventana aprobada (tras `docker`/reset aislado verde).  
-2. Conciliación SQL (arriba) antes de reprocesar eventos.  
-3. Atribución PX en Vercel vía `source=px_box_saved_flags`.  
-4. Alertas (fase 3): umbral ráfaga PX + fallos `emit_domain_event`.

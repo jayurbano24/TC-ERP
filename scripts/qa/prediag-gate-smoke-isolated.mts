@@ -3,6 +3,7 @@
  */
 import { Client } from 'pg';
 import { randomUUID } from 'node:crypto';
+import { execSync } from 'node:child_process';
 
 const dbUrl = process.env.CLASSIFY_FULL_DATABASE_URL ?? 'postgresql://postgres:postgres@127.0.0.1:54332/postgres';
 
@@ -158,15 +159,72 @@ async function main() {
     [osIdStale],
   );
 
+  const boxIdCac = randomUUID();
+  await client.query(`UPDATE public.series SET current_box_id = $1 WHERE id = $2`, [boxIdCac, seriesId]);
+  const beforeGeneral = await client.query<{ st: string; box: string | null }>(
+    `SELECT current_status::text AS st, current_box_id::text AS box FROM public.series WHERE id = $1`,
+    [seriesId],
+  );
   const cacBlockedCentral = await expectFailure(
     client,
     `UPDATE public.series SET current_status = 'in_central_warehouse', current_box_id = NULL WHERE id = $1`,
+    [seriesId],
+  );
+  const afterGeneral = await client.query<{ st: string; box: string | null }>(
+    `SELECT current_status::text AS st, current_box_id::text AS box FROM public.series WHERE id = $1`,
     [seriesId],
   );
   results.push({
     name: 'CAC ingreso Central (desde General) sin prediag OS vigente',
     pass: cacBlockedCentral.pass,
     detail: cacBlockedCentral.pass ? 'Trigger PREDIAG_REQUIRED_CAC' : cacBlockedCentral.msg,
+  });
+  results.push({
+    name: 'CAC bloqueo desde General conserva estado y ubicación',
+    pass:
+      afterGeneral.rows[0]?.st === beforeGeneral.rows[0]?.st &&
+      afterGeneral.rows[0]?.box === beforeGeneral.rows[0]?.box,
+    detail: `antes=${beforeGeneral.rows[0]?.st}/${beforeGeneral.rows[0]?.box} después=${afterGeneral.rows[0]?.st}/${afterGeneral.rows[0]?.box}`,
+  });
+
+  const seriesPendiente = randomUUID();
+  const snPendiente = `QA-PEND-${Date.now()}`;
+  const osPendiente = randomUUID();
+  await client.query(
+    `INSERT INTO public.service_orders (id, reception_id, main_serial, status, model_id, brand_id)
+     VALUES ($1, $2, $3, 'INGRESADO', $4, $5)`,
+    [osPendiente, cacReceptionId, snPendiente, modelId, brandId],
+  );
+  const boxPendiente = randomUUID();
+  await client.query(
+    `INSERT INTO public.series (id, serial_number, service_order_id, current_status, current_box_id, brand_id, model_id)
+     VALUES ($1, $2, $3, 'pendiente_ingreso_bodega', $4, $5, $6)`,
+    [seriesPendiente, snPendiente, osPendiente, boxPendiente, brandId, modelId],
+  );
+  const beforePendiente = await client.query<{ st: string; box: string | null }>(
+    `SELECT current_status::text AS st, current_box_id::text AS box FROM public.series WHERE id = $1`,
+    [seriesPendiente],
+  );
+  const cacBlockedPendiente = await expectFailure(
+    client,
+    `UPDATE public.series SET current_status = 'in_central_warehouse' WHERE id = $1`,
+    [seriesPendiente],
+  );
+  const afterPendiente = await client.query<{ st: string; box: string | null }>(
+    `SELECT current_status::text AS st, current_box_id::text AS box FROM public.series WHERE id = $1`,
+    [seriesPendiente],
+  );
+  results.push({
+    name: 'CAC ingreso Central (desde pendiente_ingreso_bodega) sin prediag',
+    pass: cacBlockedPendiente.pass,
+    detail: cacBlockedPendiente.msg.slice(0, 120),
+  });
+  results.push({
+    name: 'CAC bloqueo desde pendiente conserva estado y ubicación',
+    pass:
+      afterPendiente.rows[0]?.st === beforePendiente.rows[0]?.st &&
+      afterPendiente.rows[0]?.box === beforePendiente.rows[0]?.box,
+    detail: `antes=${beforePendiente.rows[0]?.st} después=${afterPendiente.rows[0]?.st}`,
   });
 
   const seriesIdValidation = randomUUID();
@@ -176,15 +234,50 @@ async function main() {
      VALUES ($1, $2, $3, 'in_validation', $4, $5)`,
     [seriesIdValidation, seriesSnValidation, osId, brandId, modelId],
   );
-  const cacBlockedValidation = await expectFailure(
-    client,
-    `UPDATE public.series SET current_status = 'in_central_warehouse' WHERE id = $1`,
+  let qcListoWithoutPrediag = false;
+  try {
+    await client.query(`UPDATE public.series SET current_status = 'in_central_warehouse' WHERE id = $1`, [
+      seriesIdValidation,
+    ]);
+    const { rows: valRows } = await client.query<{ st: string }>(
+      `SELECT current_status::text AS st FROM public.series WHERE id = $1`,
+      [seriesIdValidation],
+    );
+    qcListoWithoutPrediag = valRows[0]?.st === 'in_central_warehouse';
+  } catch {
+    qcListoWithoutPrediag = false;
+  }
+  results.push({
+    name: 'QC listo (in_validation → central) sin prediag permitido',
+    pass: qcListoWithoutPrediag,
+    detail: qcListoWithoutPrediag
+      ? 'Sin PREDIAG_REQUIRED_CAC (306)'
+      : 'Debe permitir salida QC sin prediag operador',
+  });
+
+  let qcThenPhysicalBlocked = false;
+  try {
+    await client.query(
+      `UPDATE public.series SET current_status = 'pendiente_ingreso_bodega' WHERE id = $1`,
+      [seriesIdValidation],
+    );
+    await client.query(
+      `UPDATE public.series SET current_status = 'in_central_warehouse' WHERE id = $1`,
+      [seriesIdValidation],
+    );
+  } catch (e) {
+    qcThenPhysicalBlocked = /PREDIAG_REQUIRED_CAC/i.test(e instanceof Error ? e.message : String(e));
+  }
+  const afterQcRoute = await client.query<{ st: string }>(
+    `SELECT current_status::text AS st FROM public.series WHERE id = $1`,
     [seriesIdValidation],
   );
   results.push({
-    name: 'CAC ingreso Central (desde in_validation) sin prediag',
-    pass: cacBlockedValidation.pass,
-    detail: cacBlockedValidation.pass ? 'Trigger PREDIAG_REQUIRED_CAC' : cacBlockedValidation.msg,
+    name: 'Tras QC listo, reingreso pendiente→Central exige prediag (no bypass por estado compartido)',
+    pass: qcThenPhysicalBlocked && afterQcRoute.rows[0]?.st === 'pendiente_ingreso_bodega',
+    detail: qcThenPhysicalBlocked
+      ? 'Bloqueado en ingreso físico'
+      : `estado=${afterQcRoute.rows[0]?.st ?? '?'}`,
   });
 
   await client.query(`DELETE FROM public.prediagnosticos WHERE service_order_id = $1`, [osIdStale]);
@@ -279,10 +372,30 @@ async function main() {
     detail: mixBlocked ? mixMsg.slice(0, 100) : 'No bloqueó mixto',
   });
 
+  const triggerDef = await client.query<{ def: string }>(
+    `SELECT pg_get_functiondef(p.oid) AS def
+     FROM pg_proc p
+     JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname = 'public' AND p.proname = 'trg_series_cac_ingreso_requires_prediag'`,
+  );
+  const triggerBody = triggerDef.rows[0]?.def ?? '';
+  results.push({
+    name: 'Trigger 306 activo (sin in_validation en guard CAC)',
+    pass: !triggerBody.includes('in_validation'),
+    detail: triggerBody.includes('in_validation') ? 'Aún incluye in_validation' : 'OK — solo recepción CAC',
+  });
+
   await client.end();
 
   const allPass = results.every((r) => r.pass);
-  const sha = process.env.QA_CANDIDATE_SHA ?? 'local';
+  let sha = process.env.QA_CANDIDATE_SHA;
+  if (!sha) {
+    try {
+      sha = execSync('git rev-parse HEAD', { encoding: 'utf8' }).trim();
+    } catch {
+      sha = 'local';
+    }
+  }
   const out = { pass: allPass, sha, results, dbUrl };
   console.log(JSON.stringify(out, null, 2));
   if (!allPass) process.exit(1);

@@ -12,8 +12,6 @@ import {
 } from '@/modules/workshop/server/workshopDiagnosticRepairValidation';
 import { mapWorkshopOperateRpcError } from '@/modules/workshop/server/workshopOperateRpcErrors';
 import { assertLabGateDiagnosticOperate } from '@/modules/lab-certification/application/assertLabGateDiagnosticOperate';
-import { assertOperatorPrediagBeforeQcListo } from '@/modules/workshop/server/workshopQcPrediagGate';
-
 function toOperateDataError(context: string, message: string): BusinessException {
   return new BusinessException(`${context}: ${message}`);
 }
@@ -198,13 +196,6 @@ export async function operateWorkshopSeriesBatch(
     actionName,
     result,
     targetSeriesIds,
-  });
-
-  await assertOperatorPrediagBeforeQcListo(admin, {
-    actionName,
-    result,
-    seriesIds: targetSeriesIds,
-    seriesToOs,
   });
 
   // p_operator_id debe coincidir con auth.uid() del JWT (la RPC lo exige; no es fuente de identidad).

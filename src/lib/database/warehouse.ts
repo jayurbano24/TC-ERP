@@ -206,11 +206,7 @@ function mapWarehousePrediagIngresoError(message: string): string {
 
 function isSeriesAwaitingCacWarehousePrediag(seriesStatus?: string | null): boolean {
   const st = String(seriesStatus ?? '').toLowerCase();
-  return (
-    st === 'recepcionado_bodega_general' ||
-    st === 'pendiente_ingreso_bodega' ||
-    st === 'in_validation'
-  );
+  return st === 'recepcionado_bodega_general' || st === 'pendiente_ingreso_bodega';
 }
 
 /** CAC: bloquea ingreso físico a Bodega si la OS no tiene prediagnóstico operador. */

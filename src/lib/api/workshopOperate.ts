@@ -34,9 +34,22 @@ export async function operateWorkshopBatchCall(payload: WorkshopOperatePayload):
     }),
   });
 
-  const data = await res.json().catch(() => ({}));
+  const data = (await res.json().catch(() => ({}))) as {
+    message?: string;
+    error?: string;
+    detail?: string;
+    correlationId?: string;
+  };
   if (!res.ok) {
-    throw new Error(data.detail ?? data.error ?? `HTTP ${res.status}`);
+    const base =
+      data.message?.trim() ||
+      data.detail?.trim() ||
+      data.error?.trim() ||
+      `HTTP ${res.status}`;
+    const withRef = data.correlationId
+      ? `${base} (ref: ${data.correlationId})`
+      : base;
+    throw new Error(withRef);
   }
   return Number(data.processed ?? payload.seriesIds.length);
 }

@@ -19,6 +19,19 @@ import {
   printKaonQcLabel,
 } from '../printKaonQcLabel';
 import {
+  explainClaroLotePrintBlock,
+  printClaroQcLoteLabel,
+  resolveClaroLoteTreatment,
+  resolveSapBarcodeSerial,
+} from '../printClaroQcLoteLabel';
+import { printClaroManualBatchLabels } from '../printClaroManualBatchLabel';
+import {
+  explainManualLoteInvalid,
+  isValidManualLoteCode,
+  type ClaroTscLabelKind,
+} from '../claroTscLabelCatalog';
+import { ClaroTscPrintControls } from './ClaroTscPrintControls';
+import {
   filterDiagnosticsForTechnology,
   intersectAllowedRepairIdsAcrossEquipments,
   resolveAllowedOutcomesForDiagnostics,
@@ -160,6 +173,10 @@ type Props = {
   catReacondicionadoTests: any[];
   handleCompleteOperation: () => void;
   onRequestPart?: () => void;
+  qcTscLabelKind: ClaroTscLabelKind;
+  setQcTscLabelKind: (v: ClaroTscLabelKind) => void;
+  qcManualLote: string;
+  setQcManualLote: (v: string) => void;
 };
 
 /**
@@ -212,6 +229,10 @@ export const OperationDrawer = memo(function OperationDrawer({
   catReacondicionadoTests,
   handleCompleteOperation,
   onRequestPart,
+  qcTscLabelKind,
+  setQcTscLabelKind,
+  qcManualLote,
+  setQcManualLote,
 }: Props) {
   const operationItems = useMemo(
     () =>
@@ -698,6 +719,112 @@ export const OperationDrawer = memo(function OperationDrawer({
       String(selectedForOperation.marca || '')
     );
   }, [activeTab, selectedForOperation]);
+
+  const claroQcLoteInput = useMemo(() => {
+    if (!selectedForOperation || Array.isArray(selectedForOperation)) return null;
+    const item = selectedForOperation;
+    return {
+      sn: String(item.sn || ''),
+      all_sns: Array.isArray(item.all_sns)
+        ? item.all_sns.map((s: string) => String(s || ''))
+        : [],
+      series_sap_by_sn: item.series_sap_by_sn as Record<string, string | null> | undefined,
+      passed_repair: Boolean(item.passed_repair),
+      passed_reacond: Boolean(item.passed_reacond),
+      current_repairs: Array.isArray(item.current_repairs)
+        ? item.current_repairs.map(String).filter(Boolean)
+        : [],
+      current_reacondicionado: Array.isArray(item.current_reacondicionado)
+        ? item.current_reacondicionado.map(String).filter(Boolean)
+        : [],
+      reparacionLabel: String(item.reparacionLabel || ''),
+      reacondicionadoLabel: String(item.reacondicionadoLabel || ''),
+      pending_repair_ids:
+        activeTab === 'qc' ? selectedDiagnostics.map(String).filter(Boolean) : [],
+    };
+  }, [activeTab, selectedDiagnostics, selectedForOperation]);
+
+  const claroLoteTreatment = useMemo(() => {
+    if (!claroQcLoteInput) return null;
+    return resolveClaroLoteTreatment(claroQcLoteInput);
+  }, [claroQcLoteInput]);
+
+  const claroLoteSerial = useMemo(() => {
+    if (!claroQcLoteInput) return '';
+    return resolveSapBarcodeSerial(claroQcLoteInput);
+  }, [claroQcLoteInput]);
+
+  const canPrintClaroLoteLabel = useMemo(() => {
+    if (activeTab !== 'qc' || !claroQcLoteInput) return false;
+    return Boolean(claroLoteTreatment && claroLoteSerial);
+  }, [activeTab, claroQcLoteInput, claroLoteSerial, claroLoteTreatment]);
+
+  const claroLotePrintBlockReason = useMemo(() => {
+    if (activeTab !== 'qc' || !claroQcLoteInput) return null;
+    return explainClaroLotePrintBlock({
+      treatment: claroLoteTreatment,
+      serial: claroLoteSerial,
+    });
+  }, [activeTab, claroQcLoteInput, claroLoteSerial, claroLoteTreatment]);
+
+  const drawerTscPrintBlockReason = useMemo(() => {
+    if (activeTab !== 'qc') return null;
+    if (qcTscLabelKind === 'lote_manual') {
+      return explainManualLoteInvalid(qcManualLote);
+    }
+    return claroLotePrintBlockReason;
+  }, [activeTab, claroLotePrintBlockReason, qcManualLote, qcTscLabelKind]);
+
+  const drawerTscCanPrint = useMemo(() => {
+    if (activeTab !== 'qc') return false;
+    if (qcTscLabelKind === 'lote_manual') return isValidManualLoteCode(qcManualLote);
+    return canPrintClaroLoteLabel;
+  }, [activeTab, canPrintClaroLoteLabel, qcManualLote, qcTscLabelKind]);
+
+  const handleDrawerQcTscPrint = async () => {
+    if (qcTscLabelKind === 'lote_manual') {
+      try {
+        const printed = await printClaroManualBatchLabels(qcManualLote, 1, {
+          onInvalid: (msg) => notify.warning('Lote inválido', { description: msg }),
+          onBarcodeError: () => notify.error('No se pudo generar el código de barras.'),
+        });
+        if (printed > 0) notify.success('Etiqueta ST-CLARO enviada a impresión');
+      } catch (err) {
+        console.error(err);
+        notify.error('Error al imprimir etiqueta de lote');
+      }
+      return;
+    }
+    await handlePrintClaroLoteLabel();
+  };
+
+  const handlePrintClaroLoteLabel = async () => {
+    if (!claroQcLoteInput) return;
+    try {
+      await printClaroQcLoteLabel(
+        claroQcLoteInput,
+        {
+          onEmpty: () =>
+            notify.warning('Sin serie para código de barras', {
+              description: 'Capture S1–S4 o verifique integración SAP.',
+            }),
+          onMissingTreatment: () =>
+            notify.warning('Sin tratamiento RC/RP', {
+              description:
+                'El historial del equipo debe mostrar RC (reacondicionado) o RP (reparación) antes de imprimir la etiqueta de lote.',
+            }),
+          onMissingSapSerial: () =>
+            notify.warning('Serie sin Validado SAP', {
+              description: 'Se imprimirá la mejor serie disponible; confirme con el G985 si aplica.',
+            }),
+          onBarcodeError: () => notify.error('No se pudo generar el código de barras.'),
+        },
+      );
+    } catch (err) {
+      console.error(err);
+      notify.error('Error al imprimir etiqueta de lote');
+    }
+  };
 
   const handlePrintKaonLabel = async () => {
     if (!selectedForOperation || Array.isArray(selectedForOperation)) return;
@@ -1340,7 +1467,19 @@ export const OperationDrawer = memo(function OperationDrawer({
                     <Activity className="w-4 h-4" />
                     Detalle de Control de Calidad
                   </h4>
-                  <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+                  <div className="flex flex-col items-stretch gap-2 flex-shrink-0 w-full sm:max-w-md sm:ml-auto">
+                    <ClaroTscPrintControls
+                      labelKind={qcTscLabelKind}
+                      onLabelKindChange={setQcTscLabelKind}
+                      manualLote={qcManualLote}
+                      onManualLoteChange={setQcManualLote}
+                      printCount={1}
+                      canPrint={drawerTscCanPrint}
+                      blockReason={drawerTscPrintBlockReason}
+                      onPrint={() => void handleDrawerQcTscPrint()}
+                      selectionCount={1}
+                    />
+                    <div className="flex flex-wrap items-center justify-end gap-2">
                     {canPrintKaonLabel ? (
                       <button
                         type="button"
@@ -1352,7 +1491,7 @@ export const OperationDrawer = memo(function OperationDrawer({
                         title="Imprimir label del equipo (CG-2200 / CG-3000)"
                       >
                         <Printer className="w-3.5 h-3.5" />
-                        Imprimir label
+                        Label KAON
                       </button>
                     ) : null}
                     <button
@@ -1368,6 +1507,7 @@ export const OperationDrawer = memo(function OperationDrawer({
                     >
                       Marcar Todos SÍ
                     </button>
+                    </div>
                   </div>
                 </div>
                   

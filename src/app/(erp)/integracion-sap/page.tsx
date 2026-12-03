@@ -10,7 +10,13 @@ import { erpTab, erpSoftStat, erpInputClass } from '@/lib/design/tokens';
 import { apiFetch } from '@/lib/http/apiFetch';
 import { useQuery } from '@tanstack/react-query';
 import { SapIntegracionErrorBoundary } from './SapIntegracionErrorBoundary';
-import { SAP_PARSE_UPLOAD_MAX_BYTES, SAP_PARSE_UPLOAD_MAX_MB } from '@/lib/sap/sapUploadLimits';
+import {
+  SAP_PARSE_UPLOAD_DIRECT_MAX_BYTES,
+  SAP_PARSE_UPLOAD_DIRECT_MAX_MB,
+  SAP_PARSE_UPLOAD_MAX_BYTES,
+  SAP_PARSE_UPLOAD_MAX_MB,
+} from '@/lib/sap/sapUploadLimits';
+import { uploadSapFileToStorage } from '@/lib/sap/sapStorageUpload';
 import {
   type OsInventoryModules,
 } from '@/lib/sap/osInventoryModules';
@@ -148,6 +154,81 @@ type SapParseUploadResponse = {
   materials?: Record<string, string>;
   valuations?: Record<string, string>;
 };
+
+function describeSapParseHttpError(status: number): string {
+  if (status === 413) {
+    return (
+      `El servidor rechazó el cuerpo de la petición (HTTP 413). En Vercel el límite de subida directa es ~${SAP_PARSE_UPLOAD_DIRECT_MAX_MB} MB; ` +
+      'archivos mayores deben cargarse vía Supabase Storage (actualice la app si sigue viendo este error).'
+    );
+  }
+  return `Error al leer archivo (HTTP ${status})`;
+}
+
+async function parseSapUploadViaApi(
+  file: File,
+  logProcess: (msg: string) => void
+): Promise<SapParseUploadResponse> {
+  const useStorage = file.size > SAP_PARSE_UPLOAD_DIRECT_MAX_BYTES;
+
+  if (useStorage) {
+    logProcess(
+      `Archivo > ${SAP_PARSE_UPLOAD_DIRECT_MAX_MB} MB: la API de Vercel no acepta el Excel completo en el body. Subiendo a Supabase Storage…`
+    );
+    const prepRes = await apiFetch('/api/sap/import-jobs/prepare', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileName: file.name, fileSize: file.size }),
+    });
+    const prepJson = (await prepRes.json().catch(() => ({}))) as {
+      success?: boolean;
+      error?: string;
+      job?: { id: string };
+      upload?: { bucket: string; path: string; token: string; signedUrl: string };
+    };
+    if (!prepRes.ok || !prepJson.success || !prepJson.job?.id || !prepJson.upload) {
+      throw new Error(prepJson.error || `No se pudo preparar Storage (HTTP ${prepRes.status})`);
+    }
+
+    await uploadSapFileToStorage({
+      file,
+      bucket: prepJson.upload.bucket,
+      path: prepJson.upload.path,
+      token: prepJson.upload.token,
+      signedUrl: prepJson.upload.signedUrl,
+      onProgress: (p) => {
+        if (p.percentage >= 100) {
+          logProcess(`Supabase Storage: carga completa (${p.mode})`);
+        }
+      },
+    });
+
+    logProcess('Validando estructura G985 en servidor (desde Storage)…');
+    const parseRes = await apiFetch('/api/sap/parse-upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jobId: prepJson.job.id }),
+    });
+    const parseJson = (await parseRes.json().catch(() => ({}))) as SapParseUploadResponse;
+    if (!parseRes.ok || !parseJson.success) {
+      throw new Error(parseJson.error || describeSapParseHttpError(parseRes.status));
+    }
+    return parseJson;
+  }
+
+  logProcess('Subiendo y validando en servidor (Excel G985 no se procesa en el navegador)…');
+  const form = new FormData();
+  form.append('file', file);
+  const parseRes = await apiFetch('/api/sap/parse-upload', {
+    method: 'POST',
+    body: form,
+  });
+  const parseJson = (await parseRes.json().catch(() => ({}))) as SapParseUploadResponse;
+  if (!parseRes.ok || !parseJson.success) {
+    throw new Error(parseJson.error || describeSapParseHttpError(parseRes.status));
+  }
+  return parseJson;
+}
 
 async function runSapMatchingPipeline(
   file: File,
@@ -516,19 +597,8 @@ function IntegracionSapPage() {
     }
 
     try {
-      logProcess('Subiendo y validando en servidor (Excel G985 no se procesa en el navegador)...');
       await yieldUi();
-
-      const form = new FormData();
-      form.append('file', file);
-      const parseRes = await apiFetch('/api/sap/parse-upload', {
-        method: 'POST',
-        body: form,
-      });
-      const parseJson = (await parseRes.json().catch(() => ({}))) as SapParseUploadResponse;
-      if (!parseRes.ok || !parseJson.success) {
-        throw new Error(parseJson.error || `Error al leer archivo (${parseRes.status})`);
-      }
+      const parseJson = await parseSapUploadViaApi(file, logProcess);
       if (
         !parseJson.hash ||
         !parseJson.format ||

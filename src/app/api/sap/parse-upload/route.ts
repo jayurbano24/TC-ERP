@@ -1,8 +1,16 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { parseSapUploadBuffer } from '@/lib/sap/parseSapUploadFile';
-import { SAP_PARSE_UPLOAD_MAX_BYTES, SAP_PARSE_UPLOAD_MAX_MB } from '@/lib/sap/sapUploadLimits';
+import { parseSapFileFromImportJob } from '@/lib/sap/sapEtlJobService';
+import {
+  SAP_PARSE_UPLOAD_DIRECT_MAX_MB,
+  SAP_PARSE_UPLOAD_MAX_BYTES,
+  SAP_PARSE_UPLOAD_MAX_MB,
+} from '@/lib/sap/sapUploadLimits';
+import { getSupabaseServerClient } from '@/lib/supabase/server';
 import { requireApiUser } from '@/shared/infrastructure/http/requireApiUser';
 import { logOnlyRoleCheck, ROLES_RETURNS_SAP } from '@/shared/authz/roleGuard';
+import { BusinessException } from '@/shared/errors/Exceptions';
 
 export const dynamic = 'force-dynamic';
 /** Excel G985 grandes: parseo en Node, no en el navegador. */
@@ -17,12 +25,44 @@ export async function POST(request: Request) {
   });
   if (denied) return denied;
 
+  const contentType = request.headers.get('content-type') ?? '';
+
+  if (contentType.includes('application/json')) {
+    const supabase = getSupabaseServerClient();
+
+    let json: unknown;
+    try {
+      json = await request.json();
+    } catch {
+      return NextResponse.json({ success: false, error: 'JSON inválido.' }, { status: 400 });
+    }
+
+    const jobSchema = z.object({ jobId: z.string().uuid() });
+    const jobParsed = jobSchema.safeParse(json);
+    if (!jobParsed.success) {
+      return NextResponse.json({ success: false, error: 'Indique jobId (UUID) del archivo en Storage.' }, { status: 400 });
+    }
+
+    try {
+      const parsed = await parseSapFileFromImportJob(supabase, jobParsed.data.jobId, auth.user.id);
+      return NextResponse.json({ success: true, ...parsed });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'No se pudo leer el archivo SAP';
+      const status = err instanceof BusinessException ? 422 : 422;
+      console.error('[sap/parse-upload] storage', message, err);
+      return NextResponse.json({ success: false, error: message }, { status });
+    }
+  }
+
   let form: FormData;
   try {
     form = await request.formData();
   } catch {
     return NextResponse.json(
-      { success: false, error: 'Cuerpo multipart inválido.' },
+      {
+        success: false,
+        error: `Cuerpo multipart inválido o truncado (límite ~${SAP_PARSE_UPLOAD_DIRECT_MAX_MB} MB en producción). Use la carga automática vía Supabase Storage para archivos mayores.`,
+      },
       { status: 400 }
     );
   }

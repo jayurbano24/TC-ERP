@@ -55,4 +55,13 @@ describe('ontRunsExcelFilters', () => {
     const entry = { run: run({ station: 'GT-01' }), rowKey: 'a' };
     expect(ontRunExcelCellValue(entry, 'lab')).toBe('GT-01');
   });
+
+  it('Set vacío en columna no oculta filas (equivale a sin filtro)', () => {
+    const entries = [
+      { run: run({ verdict: 'PASS' }), rowKey: 'a' },
+      { run: run({ verdict: 'FAIL', runId: 'TC-002' }), rowKey: 'b' },
+    ];
+    const filters = { ...EMPTY_ONT_RUN_EXCEL_FILTERS, brand: new Set<string>() };
+    expect(filterOntRunEntriesByExcel(entries, filters, null, null)).toHaveLength(2);
+  });
 });

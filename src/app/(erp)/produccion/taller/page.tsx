@@ -47,11 +47,27 @@ import {
 } from '@/shared/catalogs/normalizeCatalogName';
 import { ItemDetailModal } from './components/ItemDetailModal';
 import { WorkshopHistoryRecordBody } from './components/WorkshopHistoryRecordBody';
+import { WorkshopAuditHumanBody } from './components/WorkshopAuditHumanBody';
 import { ReturnStageModal } from './components/ReturnStageModal';
 import { ScrapDispatchModal } from './components/ScrapDispatchModal';
 import { ScrapCommentModal } from './components/ScrapCommentModal';
 import { DespachoView } from './components/DespachoView';
 import { OperationDrawer } from './components/OperationDrawer';
+import {
+  canPrintClaroQcLoteFromQueueRow,
+  claroQcLoteInputFromQueueRow,
+  explainClaroLotePrintBlock,
+  printClaroQcLoteLabel,
+  resolveClaroLoteTreatment,
+  resolveSapBarcodeSerial,
+} from './printClaroQcLoteLabel';
+import { printClaroManualBatchLabels } from './printClaroManualBatchLabel';
+import {
+  type ClaroTscLabelKind,
+  explainManualLoteInvalid,
+  isValidManualLoteCode,
+} from './claroTscLabelCatalog';
+import { ClaroTscPrintControls } from './components/ClaroTscPrintControls';
 import { RequestPartModal } from './components/RequestPartModal';
 import { fetchDispatchedSkusByOsApi } from '@/lib/api/parts';
 import { buildWorkshopQueueColumns } from './components/workshopQueueTableColumns';
@@ -114,6 +130,8 @@ export default function TallerPage() {
   
   // Selection State
   const [selectedRows, setSelectedRows] = useState<string[]>([]);
+  const [qcTscLabelKind, setQcTscLabelKind] = useState<ClaroTscLabelKind>('equipo');
+  const [qcManualLote, setQcManualLote] = useState('');
 
   // Search State
   const [searchTerm, setSearchTerm] = useState('');
@@ -1395,12 +1413,162 @@ ${repairCorrectionChanged ? `- Reparación corregida en QC: ${selectedDiagnostic
     void openOperationForSelection(selectedItems);
   };
 
+  const qcSelectedItems = useMemo(() => {
+    if (activeTab !== 'qc' || selectedRows.length === 0) return [];
+    return filteredTasks.filter((t) => selectedRows.includes(t.dbId));
+  }, [activeTab, filteredTasks, selectedRows]);
+
+  const qcLotePrintableItems = useMemo(
+    () => qcSelectedItems.filter((row) => canPrintClaroQcLoteFromQueueRow(row)),
+    [qcSelectedItems],
+  );
+
+  const qcLotePrintBlockReason = useMemo(() => {
+    if (activeTab !== 'qc' || qcSelectedItems.length !== 1) return null;
+    const row = qcSelectedItems[0];
+    const input = claroQcLoteInputFromQueueRow(row);
+    return explainClaroLotePrintBlock({
+      treatment: resolveClaroLoteTreatment(input),
+      serial: resolveSapBarcodeSerial(input),
+    });
+  }, [activeTab, qcSelectedItems]);
+
+  const qcTscPrintBlockReason = useMemo(() => {
+    if (activeTab !== 'qc' || qcSelectedItems.length === 0) return null;
+    if (qcTscLabelKind === 'lote_manual') {
+      return explainManualLoteInvalid(qcManualLote);
+    }
+    if (qcLotePrintableItems.length === 0) {
+      return (
+        qcLotePrintBlockReason ||
+        'Ningún equipo de la selección tiene RP/RC y serie para la etiqueta de equipo.'
+      );
+    }
+    return null;
+  }, [
+    activeTab,
+    qcLotePrintBlockReason,
+    qcLotePrintableItems.length,
+    qcManualLote,
+    qcSelectedItems.length,
+    qcTscLabelKind,
+  ]);
+
+  const qcTscCanPrint = useMemo(() => {
+    if (activeTab !== 'qc' || qcSelectedItems.length === 0) return false;
+    if (qcTscLabelKind === 'lote_manual') return isValidManualLoteCode(qcManualLote);
+    return qcLotePrintableItems.length > 0;
+  }, [
+    activeTab,
+    qcLotePrintableItems.length,
+    qcManualLote,
+    qcSelectedItems.length,
+    qcTscLabelKind,
+  ]);
+
+  const qcTscPrintCount = useMemo(() => {
+    if (qcTscLabelKind === 'lote_manual') return qcSelectedItems.length;
+    return qcLotePrintableItems.length;
+  }, [qcLotePrintableItems.length, qcSelectedItems.length, qcTscLabelKind]);
+
+  const handleQcTscPrint = useCallback(async () => {
+    if (!qcTscCanPrint) {
+      notify.warning('No se puede imprimir', {
+        description: qcTscPrintBlockReason || 'Revise la selección y los datos de la etiqueta.',
+      });
+      return;
+    }
+
+    if (qcTscLabelKind === 'lote_manual') {
+      const printed = await printClaroManualBatchLabels(qcManualLote, qcSelectedItems.length, {
+        onInvalid: (msg) =>
+          notify.warning('Lote inválido', { description: msg }),
+        onBarcodeError: () => notify.error('No se pudo generar el código de barras.'),
+      });
+      if (printed > 0) {
+        notify.success(
+          printed === 1
+            ? 'Etiqueta ST-CLARO enviada a impresión'
+            : `${printed} etiquetas ST-CLARO enviadas a impresión`,
+        );
+      }
+      return;
+    }
+
+    let printed = 0;
+    for (const row of qcLotePrintableItems) {
+      const input = claroQcLoteInputFromQueueRow(row);
+      await printClaroQcLoteLabel(input, {
+        onEmpty: () =>
+          notify.warning(`Sin serie (${row.id || row.sn || 'equipo'})`, {
+            description: 'Omitido en el lote de impresión.',
+          }),
+        onMissingTreatment: () =>
+          notify.warning(`Sin RP/RC (${row.id || row.sn || 'equipo'})`, {
+            description: 'Omitido en el lote de impresión.',
+          }),
+        onMissingSapSerial: () => undefined,
+        onBarcodeError: () => notify.error('No se pudo generar código de barras.'),
+      });
+      printed += 1;
+      if (qcLotePrintableItems.length > 1 && printed < qcLotePrintableItems.length) {
+        await new Promise((r) => setTimeout(r, 400));
+      }
+    }
+    if (printed > 0) {
+      notify.success(
+        printed === 1 ? 'Etiqueta de equipo enviada a impresión' : `${printed} etiquetas de equipo enviadas`,
+      );
+    }
+  }, [
+    qcLotePrintableItems,
+    qcManualLote,
+    qcSelectedItems.length,
+    qcTscCanPrint,
+    qcTscLabelKind,
+    qcTscPrintBlockReason,
+  ]);
+
   const clearExcelFilters = useCallback(() => {
     setExcelFilters(createEmptyWorkshopQueueExcelFilters(activeTab as WorkshopQueueTabId));
     setSortCol(null);
     setSortDir(null);
     startTransition(() => setTasksPage(1));
   }, [activeTab]);
+
+  const resetQueueViewFilters = useCallback(() => {
+    setSearchTerm('');
+    setTechFilter('');
+    setModelFilter('');
+    clearExcelFilters();
+    setLocateHint(null);
+    startTransition(() => setTasksPage(1));
+  }, [clearExcelFilters]);
+
+  const queueLoadError = scrapsServerPaging
+    ? workshopPagedQuery.error
+  : workshopDatasetQuery.error;
+
+  const queueHiddenByFilters =
+    !loading &&
+    !hasServerSearch &&
+    tabTasks.length > 0 &&
+    filteredTasks.length === 0;
+
+  const queueEmptyFromSearch =
+    !loading &&
+    hasServerSearch &&
+    !workshopSearchQuery.isLoading &&
+    tabTasks.length === 0;
+
+  const queueEmptyWithTabCount =
+    !loading &&
+    !hasServerSearch &&
+    tabTasks.length === 0 &&
+    !queueLoadError &&
+    (typeof tabCounts[activeTab as keyof typeof tabCounts] === 'number'
+      ? Number(tabCounts[activeTab as keyof typeof tabCounts]) > 0
+      : false);
 
   return (
     <ModulePage
@@ -1551,6 +1719,63 @@ ${repairCorrectionChanged ? `- Reparación corregida en QC: ${selectedDiagnostic
 
             return (
               <div className="space-y-6">
+                {!loading &&
+                (queueEmptyFromSearch ||
+                  queueHiddenByFilters ||
+                  queueEmptyWithTabCount ||
+                  queueLoadError) ? (
+                  <div className="flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-sm font-bold text-amber-950">
+                      {queueLoadError ? (
+                        <>
+                          No se pudo cargar la cola de esta pestaña.{' '}
+                          {queueLoadError instanceof Error
+                            ? queueLoadError.message
+                            : 'Error de red o sesión.'}
+                        </>
+                      ) : queueEmptyFromSearch ? (
+                        <>
+                          La búsqueda no devolvió equipos en{' '}
+                          <span className="text-purple-800">
+                            {tabs.find((t) => t.id === activeTab)?.label || 'esta etapa'}
+                          </span>
+                          . El contador de la pestaña incluye toda la cola.
+                        </>
+                      ) : queueHiddenByFilters ? (
+                        <>
+                          Hay {tabTasks.length} equipo{tabTasks.length === 1 ? '' : 's'} cargados,
+                          pero los filtros activos ocultan todos. Quite tecnología, modelo o filtros de
+                          columna.
+                        </>
+                      ) : (
+                        <>
+                          El contador muestra equipos en cola, pero no llegaron datos del servidor.
+                          Reintente sincronizar.
+                        </>
+                      )}
+                    </p>
+                    <div className="flex flex-wrap gap-2 shrink-0">
+                      {queueLoadError || queueEmptyWithTabCount ? (
+                        <Button
+                          variant="outline"
+                          className="border-amber-300 font-black text-amber-900"
+                          onClick={() => void refetchWorkshopQueue()}
+                        >
+                          Reintentar carga
+                        </Button>
+                      ) : null}
+                      {queueEmptyFromSearch || queueHiddenByFilters ? (
+                        <Button
+                          variant="primary"
+                          className="bg-amber-600 hover:bg-amber-700 text-white font-black"
+                          onClick={resetQueueViewFilters}
+                        >
+                          Restablecer vista
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
                 {locateHint?.found &&
                   (locateHint.outsideWorkshop ||
                     locateHint.message ||
@@ -1757,7 +1982,21 @@ ${repairCorrectionChanged ? `- Reparación corregida en QC: ${selectedDiagnostic
                         )}
                       </div>
                     ) : selectedRows.length > 0 ? (
-                      <div className="flex flex-wrap gap-2 animate-rise-in w-full xl:w-auto">
+                      <div className="flex w-full flex-col gap-3 animate-rise-in xl:w-auto">
+                        {activeTab === 'qc' ? (
+                          <ClaroTscPrintControls
+                            labelKind={qcTscLabelKind}
+                            onLabelKindChange={setQcTscLabelKind}
+                            manualLote={qcManualLote}
+                            onManualLoteChange={setQcManualLote}
+                            printCount={qcTscPrintCount}
+                            canPrint={qcTscCanPrint}
+                            blockReason={qcTscPrintBlockReason}
+                            onPrint={() => void handleQcTscPrint()}
+                            selectionCount={qcSelectedItems.length}
+                          />
+                        ) : null}
+                      <div className="flex flex-wrap gap-2">
                             {(activeTab === 'reparacion' || activeTab === 'l3') &&
                               selectedRows.length > 1 && (
                               <Button
@@ -1800,6 +2039,7 @@ ${repairCorrectionChanged ? `- Reparación corregida en QC: ${selectedDiagnostic
                               {' '}
                               ({formatWorkshopSelectionLabel(filteredTasks.filter((t) => selectedRows.includes(t.dbId)))})
                             </Button>
+                      </div>
                       </div>
                     ) : (
                       <div className="w-full xl:w-auto xl:text-right">
@@ -1978,6 +2218,10 @@ ${repairCorrectionChanged ? `- Reparación corregida en QC: ${selectedDiagnostic
             setRequestPartTarget(target);
             setShowRequestPart(true);
           }}
+          qcTscLabelKind={qcTscLabelKind}
+          setQcTscLabelKind={setQcTscLabelKind}
+          qcManualLote={qcManualLote}
+          setQcManualLote={setQcManualLote}
         />
       )}
       {showRequestPart && requestPartTarget && (
@@ -2143,18 +2387,7 @@ ${repairCorrectionChanged ? `- Reparación corregida en QC: ${selectedDiagnostic
                                     </span>
                                   </div>
                                 )}
-                                {Object.keys(payload)
-                                  .filter((k) => !hidePayloadKeys.has(k))
-                                  .filter((k) => {
-                                    const v = payload[k];
-                                    return v !== null && v !== undefined && v !== '' && typeof v !== 'object';
-                                  })
-                                  .slice(0, 6)
-                                  .map((k) => (
-                                    <p key={k}>
-                                      <strong>{k}:</strong> {String(payload[k])}
-                                    </p>
-                                  ))}
+                                <WorkshopAuditHumanBody payload={payload as Record<string, unknown>} />
                               </div>
                             )}
                           </div>

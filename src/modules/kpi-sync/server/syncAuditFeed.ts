@@ -155,26 +155,42 @@ export async function runKpiAuditFeedSync(supabase: SupabaseClient): Promise<Syn
   const newUsuarioDeltas = new Map<string, number>();
 
   if (ledgerRows.length > 0) {
-    const auditIds = ledgerRows.map((r) => String(r.audit_id));
-    const existingIds = new Set<string>();
+    const auditIds = [...new Set(ledgerRows.map((r) => String(r.audit_id)))];
+    const existingKeys = new Set<string>();
     const ID_PAGE = 200;
     for (let i = 0; i < auditIds.length; i += ID_PAGE) {
       const slice = auditIds.slice(i, i + ID_PAGE);
-      const { data: existing } = await supabase
+      const { data: existing, error: existingError } = await supabase
         .from('kpi_event_ledger')
-        .select('audit_id')
+        .select('audit_id, proceso, metrica, dimension_key')
         .in('audit_id', slice);
+      if (existingError) {
+        return {
+          processId: PROCESS_ID,
+          status: 'error',
+          rowsRead: batch.length,
+          rowsAffected: 0,
+          error: existingError.message,
+        };
+      }
       for (const row of existing ?? []) {
-        existingIds.add(String(row.audit_id));
+        existingKeys.add(kpiLedgerRowKey(row));
       }
     }
 
-    const freshRows = ledgerRows.filter((r) => !existingIds.has(String(r.audit_id)));
+    const freshRows = filterFreshLedgerRows(ledgerRows, existingKeys);
 
     if (freshRows.length > 0) {
       const { error: ledgerError } = await supabase
         .from('kpi_event_ledger')
-        .upsert(freshRows, { onConflict: 'audit_id', ignoreDuplicates: true });
+        .upsert(freshRows, {
+          onConflict: KPI_LEDGER_UPSERT_ON_CONFLICT,
+          ignoreDuplicates: true,
+        });
+
+      const dedupViolation =
+        ledgerError?.code === '23505' &&
+        (ledgerError.message?.includes('idx_kpi_event_ledger_dedup') ?? false);
 
       if (ledgerError && ledgerError.code !== '23505') {
         return {
@@ -186,7 +202,28 @@ export async function runKpiAuditFeedSync(supabase: SupabaseClient): Promise<Syn
         };
       }
 
-      for (const row of freshRows) {
+      if (ledgerError && ledgerError.code === '23505' && !dedupViolation) {
+        return {
+          processId: PROCESS_ID,
+          status: 'error',
+          rowsRead: batch.length,
+          rowsAffected: 0,
+          error: ledgerError.message,
+        };
+      }
+
+      if (dedupViolation) {
+        console.warn(
+          '[kpi_audit_feed] idx_kpi_event_ledger_dedup conflict (mismo record_id/día); filas omitidas sin duplicar deltas',
+        );
+      }
+
+      const rowsForDeltas =
+        ledgerError?.code === '23505' && dedupViolation
+          ? []
+          : freshRows;
+
+      for (const row of rowsForDeltas) {
         const fecha = String(row.fecha);
         const proceso = String(row.proceso);
         const metrica = String(row.metrica);

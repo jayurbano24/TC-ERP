@@ -168,12 +168,12 @@ export function matchesWorkshopQueueExcelFilters(
   for (const col of Object.keys(filters) as WorkshopQueueFilterCol[]) {
     if (except && col === except) continue;
     const sel = filters[col];
-    if (sel == null) continue;
+    if (sel == null || sel.size === 0) continue;
     if (!sel.has(workshopQueueCellValue(row, col, helpers))) return false;
   }
   return true;
 }
 
 export function hasActiveWorkshopQueueExcelFilters(filters: WorkshopQueueExcelFilters): boolean {
-  return Object.values(filters).some((sel) => sel != null);
+  return Object.values(filters).some((sel) => sel != null && sel.size > 0);
 }

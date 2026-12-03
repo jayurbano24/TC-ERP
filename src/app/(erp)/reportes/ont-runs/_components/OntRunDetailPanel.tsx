@@ -1,14 +1,15 @@
 'use client';
 
+import { useMemo } from 'react';
 import { Printer } from 'lucide-react';
 import { Button, Badge, Card } from '@/components/ui';
 import type { OntRun } from '@/modules/ont-runs/domain/types';
 import {
-  certParamRowsFromSheet,
   certSheetStr,
   parseCertPhysicalRows,
   type CertSheetParamRow,
 } from '@/modules/ont-runs/domain/certificateSheetRows';
+import { resolveCertParamRowsForDisplay } from '@/modules/ont-runs/domain/enrichCertificateSheetForPrint';
 import { isNotRunVerdict } from '@/modules/ont-runs/domain/ontRunVerdict';
 import { resolveOntRunBrandModel } from '@/modules/ont-runs/domain/resolveOntRunBrandModel';
 import { printOntRunReport } from '@/modules/ont-runs/client/printOntRunReport';
@@ -50,7 +51,7 @@ function formatRecordedAt(iso: string): string {
 
 function complyBadge(state: string) {
   const s = state.toLowerCase();
-  if (s === 'sí' || s === 'si' || s === 'cumple' || s === 'pass') {
+  if (s === 'sí' || s === 'si' || s === 'cumple' || s === 'pass' || s === 'permitido') {
     return (
       <Badge variant="green" className="!px-1 !py-0 text-[7px] font-black uppercase">
         {state}
@@ -77,7 +78,7 @@ function tallyFromParamRows(rows: CertSheetParamRow[]): ParamTally {
   let na = 0;
   for (const row of rows) {
     const s = row.state.toLowerCase();
-    if (s === 'sí' || s === 'si' || s === 'cumple' || s === 'pass') yes += 1;
+    if (s === 'sí' || s === 'si' || s === 'cumple' || s === 'pass' || s === 'permitido') yes += 1;
     else if (s === 'no' || s === 'fail' || s === 'reprobado') no += 1;
     else na += 1;
   }
@@ -278,13 +279,10 @@ export function OntRunDetailPanel({ run }: Props) {
       ? (run.reportJson.dut as Record<string, unknown>)
       : null;
 
-  const certSheet =
-    run.reportJson && typeof run.reportJson === 'object' && run.reportJson.certificate_sheet &&
-    typeof run.reportJson.certificate_sheet === 'object'
-      ? (run.reportJson.certificate_sheet as Record<string, unknown>)
-      : null;
-
-  const paramRows = certSheet ? certParamRowsFromSheet(run, certSheet) : [];
+  const { rows: paramRows, sheet: certSheet } = useMemo(
+    () => resolveCertParamRowsForDisplay(run),
+    [run]
+  );
   const physicalRows = certSheet ? parseCertPhysicalRows(certSheet.physical_rows) : [];
   const dsCount = certSheet && Array.isArray(certSheet.ds_rows) ? certSheet.ds_rows.length : 0;
   const usCount = certSheet && Array.isArray(certSheet.us_rows) ? certSheet.us_rows.length : 0;
@@ -293,6 +291,10 @@ export function OntRunDetailPanel({ run }: Props) {
   const headline = certSheet ? certSheetStr(certSheet.headline) : '';
   const tallyText = certSheet ? certSheetStr(certSheet.tally) : '';
   const paramTally = tallyFromParamRows(paramRows);
+  const failingParams = paramRows.filter((r) => {
+    const s = r.state.toLowerCase();
+    return s === 'no' || s === 'fail' || s === 'reprobado';
+  });
   const throughputSummary = buildOntRunThroughputSummary(run);
   const throughputTally = tallyThroughputPass(throughputSummary);
   const reportFlows =
@@ -388,6 +390,16 @@ export function OntRunDetailPanel({ run }: Props) {
               <KpiChip label="Sin dato" value={paramTally.na} tone="neutral" />
             </>
           ) : null}
+          {failingParams.length > 0 ? (
+            <p className="w-full text-[8px] font-bold text-red-600 dark:text-red-400 px-0.5 leading-snug">
+              Falla en parámetro:{' '}
+              {failingParams
+                .slice(0, 3)
+                .map((r) => `${r.section || '—'} · ${r.name} (${r.read} vs ${r.expected})`)
+                .join(' | ')}
+              {failingParams.length > 3 ? ` · +${failingParams.length - 3} más` : ''}
+            </p>
+          ) : null}
           <KpiChip label="Parámetros" value={paramRows.length} tone="info" />
           <KpiChip label="RF DS / US" value={`${dsCount}/${usCount}`} tone="neutral" />
           {meta ? (
@@ -412,7 +424,11 @@ export function OntRunDetailPanel({ run }: Props) {
 
       {reportFlows.length > 0 ? <FlowsDetailTable flows={reportFlows} /> : null}
 
-      {tallyText ? (
+      {paramTally.total > 0 ? (
+        <p className="text-[9px] font-mono font-bold text-[var(--muted)] px-1">
+          {paramTally.yes} Sí · {paramTally.no} No · {paramTally.na} N/A · total {paramTally.total}
+        </p>
+      ) : tallyText ? (
         <p className="text-[9px] font-mono font-bold text-[var(--muted)] px-1">{tallyText}</p>
       ) : null}
 

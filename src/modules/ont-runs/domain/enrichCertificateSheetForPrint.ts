@@ -1,5 +1,6 @@
 import type { OntRun } from './types';
 import {
+  certParamRowsFromSheet,
   certSheetStr,
   parseCertParamRows,
   parseCertPhysicalRows,
@@ -8,6 +9,10 @@ import {
 } from './certificateSheetRows';
 import { buildOntRunThroughputSummary } from './ontRunThroughputSummary';
 import { resolveOntRunBrandModel } from './resolveOntRunBrandModel';
+import {
+  filterEmtaPage1Params,
+  hasCertifierEmtaSheet,
+} from './emtaCertificateDeduplication';
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -36,6 +41,74 @@ function stateFromVerdict(verdict: string): string {
 
 function rowKey(r: CpeRow): string {
   return `${r.section}\0${r.name}`.toLowerCase();
+}
+
+function isDocsisOperationalReading(read: string): boolean {
+  const r = read.toLowerCase();
+  if (/permitido/.test(r)) return true;
+  return (
+    /operacion|operational|operativo|online|registered|ranging|bonded|synchronized|sync/.test(r) &&
+    !/no\s*operacion|non-?operational|not\s*operational|offline|down/.test(r)
+  );
+}
+
+/** Quita filas de relleno ERP (LECTURA / —) cuando el certificador ya envió el bloque completo. */
+export function filterEmtaSheetRowsForPrint(rows: CertSheetParamRow[]): CertSheetParamRow[] {
+  const hasCertifierSheet = rows.some(
+    (r) =>
+      r.section === 'RF / CABLEMODEM' ||
+      r.section === 'QOS / TRÁFICO' ||
+      r.section === 'SISTEMA' ||
+      r.section === 'TRAZABILIDAD'
+  );
+  if (!hasCertifierSheet) return rows;
+  return rows.filter((r) => !(r.state === 'LECTURA' && r.expected === '—'));
+}
+
+function readIndicatesNotMeasured(read: string): boolean {
+  const r = read.trim();
+  if (!r) return false;
+  if (/^(no\s*_?\s*medido|n\/a|na|—)$/i.test(r)) return true;
+  return /\bno\s*_?\s*medido\b/i.test(r);
+}
+
+/** Corrige filas DOCSIS operacional mal marcadas como No cuando la lectura es operativa. */
+function looksDocsisOperationalRead(read: string): boolean {
+  const r = read.toLowerCase();
+  if (/permitido/.test(r)) return true;
+  if (/docsis\s*3(\.\d+)?\s*[·\-]?\s*(permitido|operacional|online)/.test(r)) return true;
+  return isDocsisOperationalReading(read);
+}
+
+export function normalizeEmtaParamRowsForPrint(rows: CertSheetParamRow[]): CertSheetParamRow[] {
+  return rows.map((row) => {
+    const nameL = row.name.toLowerCase();
+    const stateL = row.state.toLowerCase();
+    if (
+      readIndicatesNotMeasured(row.read) &&
+      (stateL === 'no' || stateL === 'fail' || stateL === 'reprobado')
+    ) {
+      return { ...row, state: 'NO_MEDIDO' };
+    }
+    if (/estado\s*docsis/i.test(nameL) && looksDocsisOperationalRead(row.read)) {
+      if (stateL === 'no' || stateL === 'fail' || stateL === 'reprobado' || stateL === '—' || stateL === '') {
+        return { ...row, state: 'PERMITIDO' };
+      }
+    }
+    const docsisRow = row.section === 'DOCSIS' || nameL.includes('docsis');
+    const operationalRow = /operacion|estado|mode|modo|link/.test(nameL) || nameL.includes('operacional');
+    const operationalReading = looksDocsisOperationalRead(row.read) || nameL.includes('operacional');
+    if (!docsisRow && !operationalRow) return row;
+    if (!operationalReading) return row;
+    if (stateL === 'no' || stateL === 'fail' || stateL === 'reprobado' || stateL === '—' || stateL === '') {
+      const expected = row.expected && row.expected !== '—' ? row.expected : 'Permitido';
+      return { ...row, expected, state: 'PERMITIDO' };
+    }
+    if (stateL === 'sí' || stateL === 'si' || stateL === 'cumple' || stateL === 'pass') {
+      return { ...row, state: 'PERMITIDO' };
+    }
+    return row;
+  });
 }
 
 function mergeCpeRows(base: CpeRow[], extra: CpeRow[]): CpeRow[] {
@@ -147,6 +220,20 @@ export function collectCpeRowsFromRun(run: OntRun): CpeRow[] {
 
   for (const item of buildOntRunThroughputSummary(run)) {
     if (item.readMbps === '—' && item.passed === null) continue;
+    const isWifi = item.key === 'wifi-24' || item.key === 'wifi-50';
+    if (isWifi) {
+      const band = item.key === 'wifi-24' ? '2.4 GHz' : '5.0 GHz';
+      push(
+        cpeRow(
+          'WI-FI',
+          `Lectura ${band}`,
+          item.readMbps !== '—' ? `${item.readMbps} Mbps` : item.verdict,
+          item.expected !== '—' ? item.expected : '—',
+          'LECTURA'
+        )
+      );
+      continue;
+    }
     push(
       cpeRow(
         'QOS',
@@ -293,7 +380,10 @@ export function prepareRunForCertificatePrint(run: OntRun): OntRun {
 
   const enrichRows =
     profile === 'emta' ? collectEmtaRowsFromRun(run) : collectCpeRowsFromRun(run);
-  const mergedParams = mergeCpeRows(existingParam, enrichRows);
+  const mergedParams =
+    profile === 'emta' && hasCertifierEmtaSheet(existingParam)
+      ? existingParam
+      : mergeCpeRows(existingParam, enrichRows);
 
   const physicalExisting = parseCertPhysicalRows(existing.physical_rows);
   const physicalPorts = physicalRowsFromPorts(report);
@@ -337,7 +427,9 @@ export function prepareRunForCertificatePrint(run: OntRun): OntRun {
   if (profile === 'ont') {
     sheet.cpe_rows = mergedParams;
   } else {
-    sheet.rows = mergedParams;
+    sheet.rows = normalizeEmtaParamRowsForPrint(
+      filterEmtaPage1Params(filterEmtaSheetRowsForPrint(mergedParams), report, sheet)
+    );
   }
 
   if (mergedParams.length === 0 && physicalMerged.length === 0) {
@@ -350,5 +442,26 @@ export function prepareRunForCertificatePrint(run: OntRun): OntRun {
       ...report,
       certificate_sheet: sheet,
     },
+  };
+}
+
+/** Mismas filas que el PDF (prepare + dedup + normalización EMTA). */
+export function resolveCertParamRowsForDisplay(run: OntRun): {
+  rows: CertSheetParamRow[];
+  sheet: Record<string, unknown> | null;
+} {
+  const prepared = prepareRunForCertificatePrint(run);
+  const report = prepared.reportJson;
+  if (!report || !isPlainObject(report)) {
+    return { rows: [], sheet: null };
+  }
+  const sheet = report.certificate_sheet;
+  if (!sheet || !isPlainObject(sheet)) {
+    return { rows: [], sheet: null };
+  }
+  const sheetRecord = sheet as Record<string, unknown>;
+  return {
+    rows: certParamRowsFromSheet(prepared, sheetRecord),
+    sheet: sheetRecord,
   };
 }

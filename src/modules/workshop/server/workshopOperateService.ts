@@ -12,6 +12,11 @@ import {
 } from '@/modules/workshop/server/workshopDiagnosticRepairValidation';
 import { mapWorkshopOperateRpcError } from '@/modules/workshop/server/workshopOperateRpcErrors';
 import { assertLabGateDiagnosticOperate } from '@/modules/lab-certification/application/assertLabGateDiagnosticOperate';
+import { assertOperatorPrediagBeforeQcListo } from '@/modules/workshop/server/workshopQcPrediagGate';
+
+function toOperateDataError(context: string, message: string): BusinessException {
+  return new BusinessException(`${context}: ${message}`);
+}
 
 export function resolveWorkshopNextStatus(result: string): string {
   if (result === 'reacondicionado') return 'ready_to_dispatch';
@@ -81,7 +86,7 @@ export async function expandSeriesIdsToEquipmentSiblings(
       .from('series')
       .select('id, service_order_id')
       .in('id', chunk);
-    if (error) throw new Error(error.message);
+    if (error) throw toOperateDataError('No se pudo resolver el equipo', error.message);
     for (const row of data || []) {
       if (row.service_order_id) osIds.add(String(row.service_order_id));
       else orphanIds.push(String(row.id));
@@ -97,7 +102,7 @@ export async function expandSeriesIdsToEquipmentSiblings(
       .select('id')
       .in('service_order_id', chunk)
       .in('current_status', [...WORKSHOP_PIPELINE_STATUSES]);
-    if (error) throw new Error(error.message);
+    if (error) throw toOperateDataError('No se pudo expandir series del equipo', error.message);
     for (const row of data || []) {
       expanded.add(String(row.id));
     }
@@ -153,7 +158,7 @@ export async function operateWorkshopSeriesBatch(
       .from('series')
       .select('id, service_order_id, current_status')
       .in('id', chunk);
-    if (error) throw new Error(error.message);
+    if (error) throw toOperateDataError('No se pudo leer el estado de las series', error.message);
     for (const row of data || []) {
       const id = String(row.id);
       seriesToOs.set(id, row.service_order_id ? String(row.service_order_id) : null);
@@ -193,6 +198,13 @@ export async function operateWorkshopSeriesBatch(
     actionName,
     result,
     targetSeriesIds,
+  });
+
+  await assertOperatorPrediagBeforeQcListo(admin, {
+    actionName,
+    result,
+    seriesIds: targetSeriesIds,
+    seriesToOs,
   });
 
   // p_operator_id debe coincidir con auth.uid() del JWT (la RPC lo exige; no es fuente de identidad).

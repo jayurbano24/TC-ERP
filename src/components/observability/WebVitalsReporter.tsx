@@ -4,6 +4,12 @@ import { useReportWebVitals } from 'next/web-vitals';
 
 const ENDPOINT = '/api/observability/web-vitals';
 
+const WEB_VITALS_ENABLED =
+  process.env.NEXT_PUBLIC_WEB_VITALS_ENABLED === undefined ||
+  process.env.NEXT_PUBLIC_WEB_VITALS_ENABLED === '' ||
+  process.env.NEXT_PUBLIC_WEB_VITALS_ENABLED === '1' ||
+  process.env.NEXT_PUBLIC_WEB_VITALS_ENABLED?.toLowerCase() === 'true';
+
 /**
  * Reporter de Web Vitals de campo (LCP/INP/CLS/FCP/TTFB).
  *
@@ -14,6 +20,10 @@ const ENDPOINT = '/api/observability/web-vitals';
  */
 export function WebVitalsReporter() {
   useReportWebVitals((metric) => {
+    if (!WEB_VITALS_ENABLED) {
+      return;
+    }
+
     const payload = {
       name: metric.name,
       value: metric.value,

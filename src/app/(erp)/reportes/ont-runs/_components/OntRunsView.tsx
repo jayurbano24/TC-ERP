@@ -211,8 +211,12 @@ export function OntRunsView() {
     }
     setBatchPrinting(true);
     try {
-      const { printed, skipped } = await batchPrintOntRunReports(runs);
-      notify.success(`${label}: ${printed} PDF(s) abiertos${skipped ? ` · ${skipped} NOT_RUN omitidas` : ''}.`);
+      const { printed, skipped, blocked } = await batchPrintOntRunReports(runs);
+      if (blocked) {
+        notify.warning(`${label}: solo ${printed} PDF(s); permita ventanas emergentes y reintente el resto.`);
+      } else {
+        notify.success(`${label}: ${printed} PDF(s) abiertos${skipped ? ` · ${skipped} NOT_RUN omitidas` : ''}.`);
+      }
     } catch (err) {
       notify.error(err instanceof Error ? err.message : 'Error al imprimir');
     } finally {

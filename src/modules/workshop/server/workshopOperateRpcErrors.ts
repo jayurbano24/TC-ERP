@@ -35,5 +35,18 @@ export function mapWorkshopOperateRpcError(message: string): Error {
   if (/NOT_FOUND/i.test(msg)) {
     return new BusinessException(msg);
   }
-  return new Error(msg);
+  if (/PREDIAG_REQUIRED(_CAC)?/i.test(msg)) {
+    const cleaned = msg.replace(/^.*PREDIAG_REQUIRED(_CAC)?:\s*/i, '').trim();
+    return new BusinessException(
+      cleaned ||
+        'Complete el prediagnóstico en Backoffice → Pre-diagnóstico antes de marcar el equipo como Listo.',
+    );
+  }
+  const prefixed = msg.match(/^[A-Z][A-Z0-9_]+:\s*(.+)$/s);
+  if (prefixed?.[1]?.trim()) {
+    return new BusinessException(prefixed[1].trim());
+  }
+  return new BusinessException(
+    msg || 'No se pudo completar la operación de taller. Intente de nuevo.',
+  );
 }

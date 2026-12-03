@@ -9,6 +9,8 @@ import {
   workshopCatalogListTitle,
   type WorkshopCatalogEntry,
 } from '@/modules/workshop/shared/workshopHistoryDisplay';
+import { buildHumanAuditPayloadLines } from '@/modules/workshop/shared/workshopAuditHumanDisplay';
+import { WorkshopAuditHumanBody } from './WorkshopAuditHumanBody';
 
 type Props = {
   action: string;
@@ -32,9 +34,11 @@ export function WorkshopHistoryRecordBody({
     '';
   const parsedNotes = parseWorkshopEvaluationNotes(notes);
   const listTitle = workshopCatalogListTitle(action);
+  const humanMovement = buildHumanAuditPayloadLines(payload);
 
   return (
     <div className="space-y-3 text-sm leading-relaxed text-[var(--foreground)]">
+      {humanMovement.length > 0 ? <WorkshopAuditHumanBody payload={payload} /> : null}
       {payload.result ? (
         <p className="font-medium">
           <span className="font-black text-[var(--heading)]">Resultado:</span>{' '}
@@ -91,7 +95,7 @@ export function WorkshopHistoryRecordBody({
         </p>
       ) : null}
 
-      {payload.nextStatus ? (
+      {payload.nextStatus && humanMovement.length === 0 ? (
         <div>
           <span className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 py-1.5 text-xs font-black tracking-wide text-[var(--primary-foreground)]">
             <span className="text-white/70">DERIVADO A:</span>

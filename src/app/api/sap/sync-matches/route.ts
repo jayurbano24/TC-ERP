@@ -101,6 +101,13 @@ async function syncChunked(
   const seriesIds = body.matchedSeries.map((s) => s.id);
   const equipoIds = body.matchedEquipos.map((e) => e.id);
 
+  // G985 grande: finalize deriva matches por sap_validation_id (evita payload/ANY enorme).
+  const SESSION_MARKER_THRESHOLD = 3_000;
+  const finalizeSeriesIds =
+    seriesIds.length >= SESSION_MARKER_THRESHOLD ? ([] as string[]) : seriesIds;
+  const finalizeEquipoIds =
+    equipoIds.length >= SESSION_MARKER_THRESHOLD ? ([] as string[]) : equipoIds;
+
   if (!body.resetUnmatched) {
     return {
       sessionId,
@@ -118,8 +125,8 @@ async function syncChunked(
   }>(supabase, 'sap_sync_matches_finalize', {
     p_upload_id: uploadId,
     p_session_id: sessionId,
-    p_matched_series_ids: seriesIds,
-    p_matched_equipo_ids: equipoIds,
+    p_matched_series_ids: finalizeSeriesIds,
+    p_matched_equipo_ids: finalizeEquipoIds,
     p_reset_unmatched: true,
   });
 

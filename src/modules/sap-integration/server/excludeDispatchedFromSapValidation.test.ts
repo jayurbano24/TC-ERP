@@ -46,6 +46,16 @@ describe('SAP excluye OS despachadas de la revalidación', () => {
     expect(migration).toMatch(/BEFORE UPDATE OF sap_status[\s\S]*ON public\.series/);
   });
 
+  it('finalize chunked optimizado (307) usa temp tables y statement_timeout', () => {
+    const perf = readFileSync(
+      join(process.cwd(), 'supabase', 'migrations', '307_sap_sync_finalize_perf.sql'),
+      'utf8',
+    );
+    expect(perf).toContain("set_config('statement_timeout', '300s', true)");
+    expect(perf).toContain('tmp_sap_matched_series');
+    expect(perf).toContain('CREATE OR REPLACE FUNCTION public.sap_sync_matches_finalize');
+  });
+
   it('excluye despachadas del cierre chunked y del camino compacto', () => {
     const exclusions = migration.match(
       /sd\.current_status::text = 'dispatched'/g,

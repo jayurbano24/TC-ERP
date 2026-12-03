@@ -1129,8 +1129,10 @@ ${repairCorrectionChanged ? `- Reparación corregida en QC: ${selectedDiagnostic
       setQcChecklist(null);
       setQcLegible(null);
       setReacondTests([]);
-      await queryClient.invalidateQueries({ queryKey: ['workshop-tab-counts'] });
-      await fetchTasks();
+      // Suelta overlay antes de refrescar colas (datasets grandes en QC/L3).
+      setOperateProgress(null);
+      void queryClient.invalidateQueries({ queryKey: ['workshop-tab-counts'] });
+      void fetchTasks();
     } catch (error: any) {
       notify.error('Error guardando operación', { description: error.message });
     } finally {

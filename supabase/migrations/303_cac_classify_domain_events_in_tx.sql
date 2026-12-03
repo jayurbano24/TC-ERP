@@ -1,4 +1,4 @@
-﻿-- 303 — Eventos CAC en la misma TX que classify_equipment_batch_tx (idempotencia 302).
+-- 303 — Eventos CAC en la misma TX que classify_equipment_batch_tx (idempotencia 302).
 
 CREATE OR REPLACE FUNCTION public.classify_equipment_batch_tx_emit_cac_events(
   p_reception_id uuid,

@@ -4,6 +4,7 @@
 import { Client } from 'pg';
 import { randomUUID } from 'node:crypto';
 import { execSync } from 'node:child_process';
+import { ensureMinimalCatalog, QA_BRAND_ID, QA_MODEL_ID } from './incident-qa-catalog.js';
 
 const dbUrl = process.env.CLASSIFY_FULL_DATABASE_URL ?? 'postgresql://postgres:postgres@127.0.0.1:54332/postgres';
 
@@ -28,8 +29,9 @@ async function main() {
   const boxId = randomUUID();
   const eq1 = randomUUID();
   const eq2 = randomUUID();
-  const brandId = '10000000-0000-4000-8000-000000000010';
-  const modelId = '10000000-0000-4000-8000-000000000012';
+  await ensureMinimalCatalog(client);
+  const brandId = QA_BRAND_ID;
+  const modelId = QA_MODEL_ID;
 
   try {
     await client.query('BEGIN');
@@ -160,6 +162,11 @@ async function main() {
   );
 
   const boxIdCac = randomUUID();
+  await client.query(
+    `INSERT INTO public.boxes (id, reception_id, box_code, status, rack_location, declared_quantity, capacity)
+     VALUES ($1, $2, $3, 'closed', 'CAC_QA', 1, 1)`,
+    [boxIdCac, cacReceptionId, `QA-CAC-BOX-${Date.now()}`],
+  );
   await client.query(`UPDATE public.series SET current_box_id = $1 WHERE id = $2`, [boxIdCac, seriesId]);
   const beforeGeneral = await client.query<{ st: string; box: string | null }>(
     `SELECT current_status::text AS st, current_box_id::text AS box FROM public.series WHERE id = $1`,
@@ -197,8 +204,13 @@ async function main() {
   );
   const boxPendiente = randomUUID();
   await client.query(
+    `INSERT INTO public.boxes (id, reception_id, box_code, status, rack_location, declared_quantity, capacity)
+     VALUES ($1, $2, $3, 'closed', 'CAC_PEND', 1, 1)`,
+    [boxPendiente, cacReceptionId, `QA-PEND-BOX-${Date.now()}`],
+  );
+  await client.query(
     `INSERT INTO public.series (id, serial_number, service_order_id, current_status, current_box_id, brand_id, model_id)
-     VALUES ($1, $2, $3, 'pendiente_ingreso_bodega', $4, $5, $6)`,
+     VALUES ($1, $2, $3, 'RECEPCIONADO_BODEGA_GENERAL', $4, $5, $6)`,
     [seriesPendiente, snPendiente, osPendiente, boxPendiente, brandId, modelId],
   );
   const beforePendiente = await client.query<{ st: string; box: string | null }>(
@@ -215,12 +227,12 @@ async function main() {
     [seriesPendiente],
   );
   results.push({
-    name: 'CAC ingreso Central (desde pendiente_ingreso_bodega) sin prediag',
+    name: 'CAC ingreso Central (desde RECEPCIONADO_BODEGA_GENERAL) sin prediag',
     pass: cacBlockedPendiente.pass,
     detail: cacBlockedPendiente.msg.slice(0, 120),
   });
   results.push({
-    name: 'CAC bloqueo desde pendiente conserva estado y ubicación',
+    name: 'CAC bloqueo desde recepción CAC conserva estado y ubicación',
     pass:
       afterPendiente.rows[0]?.st === beforePendiente.rows[0]?.st &&
       afterPendiente.rows[0]?.box === beforePendiente.rows[0]?.box,
@@ -258,7 +270,7 @@ async function main() {
   let qcThenPhysicalBlocked = false;
   try {
     await client.query(
-      `UPDATE public.series SET current_status = 'pendiente_ingreso_bodega' WHERE id = $1`,
+      `UPDATE public.series SET current_status = 'RECEPCIONADO_BODEGA_GENERAL' WHERE id = $1`,
       [seriesIdValidation],
     );
     await client.query(
@@ -274,7 +286,7 @@ async function main() {
   );
   results.push({
     name: 'Tras QC listo, reingreso pendiente→Central exige prediag (no bypass por estado compartido)',
-    pass: qcThenPhysicalBlocked && afterQcRoute.rows[0]?.st === 'pendiente_ingreso_bodega',
+    pass: qcThenPhysicalBlocked && afterQcRoute.rows[0]?.st === 'RECEPCIONADO_BODEGA_GENERAL',
     detail: qcThenPhysicalBlocked
       ? 'Bloqueado en ingreso físico'
       : `estado=${afterQcRoute.rows[0]?.st ?? '?'}`,

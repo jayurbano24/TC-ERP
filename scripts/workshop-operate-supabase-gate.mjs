@@ -387,6 +387,52 @@ try {
     operatorId: userA.id,
   });
   record('G1 repair mapping rejects bad repair', !!badRep.error && /TRANSITION_NOT_ALLOWED/i.test(badRep.error.message), badRep.error?.message);
+
+  // QC → Listo (289 sin lab gate 297): JWT qc + PostgREST
+  const emailQc = `gate.qc.${Date.now()}@example.local`;
+  const userQc = await signup(emailQc, pass);
+  await setRole(userQc.id, 'qc');
+  const loginQc = await login(emailQc, pass);
+  const seriesQc = randomUUID();
+  await pg.query(
+    `INSERT INTO public.series (id, serial_number, current_status)
+     VALUES ($1, $2, 'in_validation')
+     ON CONFLICT (id) DO UPDATE SET current_status = 'in_validation'`,
+    [seriesQc, `SN-QC-${Date.now()}`],
+  );
+  const qcListo = await rpcOperate(loginQc.client, {
+    seriesIds: [seriesQc],
+    action: 'CONTROL DE CALIDAD COMPLETADO',
+    result: 'listo',
+    operatorId: userQc.id,
+    idempotencyKey: randomUUID(),
+  });
+  const stQc = await pg.query(`SELECT current_status::text AS st FROM series WHERE id=$1`, [seriesQc]);
+  const audQc = await pg.query(`SELECT count(*)::int AS n FROM erp_audit_logs WHERE record_id=$1`, [seriesQc]);
+  const qcIdem = randomUUID();
+  const qcArgs = {
+    seriesIds: [seriesQc],
+    action: 'CONTROL DE CALIDAD COMPLETADO',
+    result: 'listo',
+    operatorId: userQc.id,
+    idempotencyKey: qcIdem,
+  };
+  await pg.query(`UPDATE series SET current_status='in_validation' WHERE id=$1`, [seriesQc]);
+  await pg.query(`TRUNCATE public.workshop_operate_idempotency`);
+  await pg.query(`DELETE FROM erp_audit_logs WHERE record_id=$1`, [seriesQc]);
+  const qcI1 = await rpcOperate(loginQc.client, qcArgs);
+  const qcI2 = await rpcOperate(loginQc.client, qcArgs);
+  const audQc2 = await pg.query(`SELECT count(*)::int AS n FROM erp_audit_logs WHERE record_id=$1`, [seriesQc]);
+  record(
+    'QC listo via PostgREST (in_validation→in_central_warehouse)',
+    !qcListo.error && stQc.rows[0]?.st === 'in_central_warehouse' && audQc.rows[0]?.n === 1,
+    qcListo.error?.message ?? stQc.rows[0]?.st,
+  );
+  record(
+    'QC listo idempotent retry (no duplicate audit)',
+    !qcI1.error && !qcI2.error && audQc2.rows[0]?.n === 1,
+    qcI2.error?.message,
+  );
 } catch (e) {
   record('harness exception', false, e instanceof Error ? e.message : String(e));
 } finally {

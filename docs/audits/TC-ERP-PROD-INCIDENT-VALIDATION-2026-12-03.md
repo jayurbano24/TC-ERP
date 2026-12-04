@@ -3,7 +3,7 @@
 **Fecha auditoría:** 2026-12-03 (America/Guatemala)  
 **Rama de trabajo:** `audit/architecture-integrity-2026-10-29`  
 **Producción reportada por operación:** `d43149507138047f77f77a45e3661643142ca5f1` (`fix(sap): cruce G985 resiliente…`)  
-**HEAD de rama (post-auditoría):** `086c1a2` (`docs(audit): matriz cierre incidentes prod d431495`).
+**HEAD paquete desplegado:** `ff829908155ddea9982b06d8b6337672ade19ad2` (`docs(audit): matriz cierre incidentes prod d431495`).
 
 **Alcance:** Backoffice classify, duplicado PX, banner Consulta OS cascarón, Outbound material.  
 **Regla:** No se declara cierre en **producción** sin evidencia de deploy + prueba operativa; solo QA aislado / unit tests salvo donde se indique lectura prod read-only.
@@ -14,10 +14,10 @@
 
 | Pendiente | Estado | Entorno de evidencia |
 |-----------|--------|----------------------|
-| P1 Backoffice classify | **PASS (código)** — pendiente deploy prod | QA aislado + vitest + commit `620a6e9` |
-| P2 Duplicado PX | **PASS (código)** — pendiente deploy prod | vitest 7 archivos / 21 tests; commit PX dedicado |
-| P3 Banner Consulta OS sin series | **PASS (código)** — pendiente deploy prod | vitest + commit `d691273` |
-| P4 Outbound material | **BLOCKED** | Falta evidencia de incidencia |
+| P1 Backoffice classify | **DEPLOY OK** — cierre operativo **pendiente** | QA + prod `tc-erp.vercel.app` (bundle con `Ref. soporte`) |
+| P2 Duplicado PX | **DEPLOY OK** — cierre operativo **pendiente** | QA + bundle con «Duplicado en esta recepción» |
+| P3 Banner Consulta OS sin series | **DEPLOY OK** — cierre operativo **pendiente** | QA + bundle con «Orden encontrada sin series asociadas» |
+| P4 Outbound material | **BLOCKED** | Falta SN, `box_code` y ambos materiales del toast |
 
 ---
 
@@ -158,17 +158,30 @@ Quedan **sin commitear** (ajenos a este cierre): modificaciones en `docs/audits/
 
 ---
 
-## Paquete hacia producción (checklist operativo)
+## Deploy producción (2026-12-03 ~23:03 CST)
 
-**Orden sugerido de deploy:** `620a6e9` + `d691273` + commit PX (SHA dedicado).
+| Paso | Resultado |
+|------|-----------|
+| `git rev-parse HEAD` | `ff82990` |
+| Diff aprobado `d431495..ff82990` | 21 archivos, +1353 / −83 (classify, consulta, PX, doc, QA script) |
+| `npm run build` (local, `ff82990`) | **PASS** (~87s) |
+| `git push origin audit/architecture-integrity-2026-10-29` | `d431495..ff82990` |
+| `npx vercel --prod` (árbol local `ff82990`) | **PASS** — `dpl_C6AcLaKLQJGoBCQdHbzMD1essc8v` |
+| Alias producción | https://tc-erp.vercel.app → deployment anterior URL `tc-o9zwptbhb-synergycores.vercel.app` |
+| Smoke HTTP | `/consulta` 200, `/api/health` 200 |
 
-Tras deploy (no verificado en esta sesión en prod):
+**Nota:** el deploy fue **CLI desde working tree** en `ff82990` (no re-deploy Git automático adicional). Git remoto en la misma rama confirma el mismo SHA.
 
-1. Classify ZTE — toast con `Ref. soporte` o OS creada.
-2. PX duplicado — serie + caja + slot.
-3. Consulta — cascarón vs OS con series.
+### Registro P1–P3 post-deploy
 
-**No desplegar Outbound** como incidente cerrado (BLOCKED).
+| ID | Deploy / artefacto | Cierre operativo en prod |
+|----|--------------------|---------------------------|
+| **P1** | Código `620a6e9` en paquete; strings `Ref. soporte` en chunks `.next` desplegados | **Pendiente:** re-clasificar guía ZTE; toast ya no debe usar solo «OS abierta» sin `corr=`; validar `errors[0]` si falla |
+| **P2** | Código `0566a63`; string «Duplicado en esta recepción» en bundle | **Pendiente:** duplicado real en recepción PX → serie + caja + slot |
+| **P3** | Código `d691273`; banner «Orden encontrada sin series asociadas» en bundle | **Pendiente:** OS cascarón (banner) vs OS con series (sin banner); `ZTEATV41201994574` sigue «No se encontró» (esperado) |
+| **P4** | Sin cambio de regla | **BLOCKED** — capturar SN, `box_code`, material serie y material caja del toast |
+
+**No cerrar Outbound** hasta datos de incidencia (ver SQL § P4).
 
 ---
 
@@ -180,7 +193,7 @@ Tras deploy (no verificado en esta sesión en prod):
 | `620a6e9` | fix(backoffice): diagnostico classify CAC sin mensajes inventados |
 | `d691273` | fix(consulta): OS cascaron sin series en trazabilidad |
 | `0566a63` | fix(recepcion-px): duplicado en recepcion con caja y slot S1-S4 |
-| *(docs)* | `docs/audits/TC-ERP-PROD-INCIDENT-VALIDATION-2026-12-03.md` (este archivo) |
+| `ff82990` | docs(audit): matriz cierre incidentes prod d431495 (HEAD paquete + este informe) |
 
 ---
 

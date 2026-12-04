@@ -21,22 +21,44 @@ export type BlockReturnFormData = {
   observaciones?: string;
 };
 
+export type ClassifySerialSlot = 'S1' | 'S2' | 'S3' | 'S4';
+
 export type ClassifyUnitSkipError = {
   main_serial?: string;
   serial?: string;
+  /** Posición exacta cuando el RPC la informa (S1–S4). */
+  serial_slot?: ClassifySerialSlot;
   error?: string;
   code?: string;
   active_os?: string;
   active_status?: string;
 };
 
+export type ClassifyErrorDiagnostic = {
+  code?: string;
+  conflictingSerial?: string;
+  mainSerial?: string;
+  /** Solo S1–S4 si el payload lo permite; sin adivinar S2 vs S3 vs S4. */
+  serialSlot?: ClassifySerialSlot;
+  /** true cuando serial ≠ main_serial y no hay serial_slot exacto */
+  isSecondarySerialConflict?: boolean;
+  activeOsLabel?: string;
+  activeStatus?: string;
+  rawError?: string;
+  correlationId?: string;
+};
+
 export type ClassifyBatchResult = {
   data?: unknown[];
   error?: string;
+  /** Título humanizado alineado con `error` (toast Backoffice). */
+  errorTitle?: string;
   /** Código PostgREST/Postgres del último RPC (diagnóstico interno). */
   rpcCode?: string;
   /** Unidades omitidas por el RPC (p. ej. serie duplicada / OS activa). */
   skippedErrors?: ClassifyUnitSkipError[];
+  /** Primer skip del RPC con código, serie, OS y correlación preservados. */
+  diagnostic?: ClassifyErrorDiagnostic;
   unitsProcessed?: number;
   unitsSkipped?: number;
 };

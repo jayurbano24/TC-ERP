@@ -49,16 +49,25 @@ export async function mapClassifyRpcPayload(
   // Eventos de dominio cac.* se emiten en classify_equipment_batch_tx (migración 303+).
   // Next conserva solo reconciliación de payload; no duplica emit_domain_event post-commit.
 
-  const partialError =
-    skippedErrors.length > 0
-      ? formatSkippedClassifyError(skippedErrors[0])
-      : unitsSkipped > 0 && serviceOrders.length < params.units.length
-        ? `Serie duplicada: ${params.units.length - serviceOrders.length} equipo(s) no se pudieron ingresar. Revise duplicados en el lote o series ya registradas en TC.`
-        : undefined;
+  let partialError: string | undefined;
+  let errorTitle: string | undefined;
+  let diagnostic: ClassifyBatchResult['diagnostic'];
+
+  if (skippedErrors.length > 0) {
+    const formatted = formatSkippedClassifyError(skippedErrors[0], correlationId);
+    partialError = formatted.description;
+    errorTitle = formatted.title;
+    diagnostic = formatted.diagnostic;
+  } else if (unitsSkipped > 0 && serviceOrders.length < params.units.length) {
+    partialError = `${params.units.length - serviceOrders.length} equipo(s) no se procesaron; el servidor no devolvió detalle por unidad.`;
+    errorTitle = 'No se pudo clasificar';
+  }
 
   return {
     data: serviceOrders.length > 0 ? serviceOrders : undefined,
     error: partialError,
+    errorTitle,
+    diagnostic,
     skippedErrors: skippedErrors.length > 0 ? skippedErrors : undefined,
     unitsProcessed,
     unitsSkipped,

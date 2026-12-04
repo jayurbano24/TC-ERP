@@ -373,28 +373,27 @@ export async function runCompleteCurrentGuides(ctx: CompleteGuidesContext) {
           equipmentPersistError = persistResult.equipmentPersistError;
           expectedUnits = persistResult.expectedUnits;
 
+          const classifyToast = (suffix: string) => {
+            const title =
+              persistResult.equipmentClassifyTitle ||
+              humanizeClassifyEquipmentError(equipmentPersistError).title;
+            const description = equipmentPersistError
+              ? `${equipmentPersistError} ${suffix}`
+              : suffix;
+            notify.error(title, { description, duration: 0 });
+          };
+
           if (expectedUnits > 0 && osCreatedCount === 0) {
-            const human = humanizeClassifyEquipmentError(equipmentPersistError);
-            notify.error(human.title, {
-              description: `${human.description} La guía NO quedó clasificada.`,
-              duration: 0,
-            });
+            classifyToast('La guía NO quedó clasificada.');
             ctx.setIsSubmitting(false);
             ctx.isSubmittingRef.current = false;
             return;
           }
 
           if (expectedUnits > 0 && osCreatedCount < expectedUnits) {
-            const missing = expectedUnits - osCreatedCount;
-            // Sin detalle del RPC: asumir duplicado (caso típico 3/4 tras migración 177).
-            const raw =
-              equipmentPersistError ||
-              `Duplicado en el mismo lote: ${missing} equipo(s) con serie repetida en la caja o guía, o ya registrados en TC.`;
-            const human = humanizeClassifyEquipmentError(raw);
-            notify.error(human.title, {
-              description: `${human.description} Guardados: ${osCreatedCount} de ${expectedUnits}. La guía NO quedó clasificada.`,
-              duration: 0,
-            });
+            classifyToast(
+              `Guardados: ${osCreatedCount} de ${expectedUnits}. La guía NO quedó clasificada.`,
+            );
             ctx.setIsSubmitting(false);
             ctx.isSubmittingRef.current = false;
             return;

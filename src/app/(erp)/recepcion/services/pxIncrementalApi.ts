@@ -1,5 +1,6 @@
 import type { GuideData } from '../types/reception.types';
 import type { PxLotInput, PxReceptionSnapshot } from '@/modules/recepcion/client/pxCapture';
+import { ScanPxEquipmentApiError } from '@/modules/recepcion/application/px/pxScanErrorPresentation';
 import { apiFetch } from '@/lib/http/apiFetch';
 import { BATCH_LIMITS } from '@/shared/constants/batchLimits';
 
@@ -317,6 +318,8 @@ export type DuplicateOpenOsPayload = {
   rejected_count: number;
 };
 
+export { ScanPxEquipmentApiError };
+
 export class DuplicateOpenOsError extends Error {
   readonly details: DuplicateOpenOsPayload;
 
@@ -362,9 +365,12 @@ export async function scanPxEquipmentApi(input: {
       clientEnqueuedAt: input.clientEnqueuedAt,
     }),
   });
+  const requestId = input.requestId;
   const json = (await res.json()) as ScanPxEquipmentResult | DuplicateOpenOsPayload | {
     success: false;
     error?: string;
+    errorCode?: string;
+    requestId?: string;
   };
   if (!json.success) {
     if (
@@ -374,7 +380,14 @@ export async function scanPxEquipmentApi(input: {
     ) {
       throw new DuplicateOpenOsError(json as DuplicateOpenOsPayload);
     }
-    throw new Error(json.error || 'Error al capturar equipo');
+    throw new ScanPxEquipmentApiError({
+      message: json.error || 'Error al capturar equipo',
+      errorCode: 'errorCode' in json ? json.errorCode : undefined,
+      requestId:
+        'requestId' in json && json.requestId
+          ? String(json.requestId)
+          : requestId,
+    });
   }
   return json as ScanPxEquipmentResult;
 }

@@ -24,9 +24,16 @@ import type { PxCatalogBrand, PxCatalogModel, PxOperationalMutators, PxSessionCo
 import {
   attachReentryCountToSeries,
   buildOptimisticScanPatch,
-  buildScannedSerialSet,
   reconcileScanSeriesWithResult,
 } from './pxScanCommands';
+import {
+  findPxReceptionSerialConflict,
+  formatPxPreflightDuplicateDescription,
+} from './pxReceptionSerialConflict';
+import {
+  presentPxScanApiError,
+  ScanPxEquipmentApiError,
+} from './pxScanErrorPresentation';
 import {
   enqueuePxBoxCapture,
   isPxBoxBusyMessage,
@@ -168,11 +175,11 @@ export async function executePxScanSubmit(ctx: PxScanSubmitContext): Promise<voi
     return;
   }
 
-  const scannedSet = buildScannedSerialSet(liveSeries);
-  if (validScans.some((v) => scannedSet.has(v))) {
-    notify.warning('Duplicado en el mismo lote', {
-      description:
-        'Una o más series ya fueron capturadas en esta recepción o caja PX. Quite el duplicado de la grilla.',
+  const receptionDuplicate = findPxReceptionSerialConflict(ctx.currentScans, liveSeries);
+  if (receptionDuplicate) {
+    notify.warning('Duplicado en esta recepción', {
+      description: formatPxPreflightDuplicateDescription(receptionDuplicate),
+      duration: 10000,
     });
     return;
   }
@@ -356,6 +363,17 @@ export async function executePxScanSubmit(ctx: PxScanSubmitContext): Promise<voi
       outcome.kind === 'error'
         ? outcome.message
         : 'Hay otra captura en proceso en esta caja. Espere unos segundos e intente nuevamente.';
+
+    if (outcome.kind === 'error' && outcome.err instanceof ScanPxEquipmentApiError) {
+      const presented = presentPxScanApiError(outcome.err);
+      await ctx.session.reconcile('ERROR_RECONCILIATION');
+      notify.error(presented.title, {
+        description: presented.description,
+        literalError: true,
+        duration: 12000,
+      });
+      return;
+    }
 
     if (outcome.kind === 'error' && outcome.err instanceof DuplicateOpenOsError) {
       const duplicate = outcome.err.details;

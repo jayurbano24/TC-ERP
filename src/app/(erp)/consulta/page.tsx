@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Search, Loader2, Package, MapPin, Calendar, Clock, User, Activity, AlertCircle, CheckCircle, XCircle, Eraser, History, BookOpen, ClipboardList } from "lucide-react";
 import { loadConsultaPrediagnosticoTrace, type ConsultaPrediagnosticoRow } from "@/modules/traceability/client/consultaPrediagnostico";
 import { ConsultaPrediagnosticoTab } from "./_components/ConsultaPrediagnosticoTab";
-import { searchSeriesDetailed } from "@/modules/traceability/client/series";
+import { searchSeriesDetailed, type TraceabilityShellServiceOrder } from "@/modules/traceability/client/series";
 import {
   fetchCacTrayContext,
   getEquipmentTraceabilityHistory,
@@ -41,6 +41,7 @@ export default function ConsultaPage() {
   const [prediagnosticoByOs, setPrediagnosticoByOs] = useState<Record<string, ConsultaPrediagnosticoRow>>({});
   const [prediagOsId, setPrediagOsId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [shellServiceOrders, setShellServiceOrders] = useState<TraceabilityShellServiceOrder[]>([]);
 
   const loadIngresoHistory = async (
     supabase: NonNullable<ReturnType<typeof getSupabaseBrowserClient>>,
@@ -293,6 +294,7 @@ export default function ConsultaPage() {
 
     setLoading(true);
     setError(null);
+    setShellServiceOrders([]);
     setSeriesData(null);
     setSiblingSeries([]);
     setHistory([]);
@@ -303,7 +305,7 @@ export default function ConsultaPage() {
     setDetailTab('bitacora');
 
     try {
-      const results = await searchSeriesDetailed({
+      const searchResult = await searchSeriesDetailed({
         os: filters.os.trim(),
         imei: filters.imei.trim(),
         cliente: filters.cliente.trim(),
@@ -311,7 +313,14 @@ export default function ConsultaPage() {
         tracking: filters.tracking.trim(),
         box: filters.box.trim(),
       });
-      if (!results || results.length === 0) {
+      const results = searchResult.series;
+
+      if (!results.length) {
+        if (searchResult.shellServiceOrders.length > 0) {
+          setShellServiceOrders(searchResult.shellServiceOrders);
+          setLoading(false);
+          return;
+        }
         setError(`No se encontró ningún equipo con los criterios especificados.`);
         setLoading(false);
         return;
@@ -710,6 +719,7 @@ export default function ConsultaPage() {
   };
 
   const clearFilters = () => {
+    setShellServiceOrders([]);
     setFilters({ os: "", imei: "", cliente: "", ticket: "", tracking: "", box: "" });
     setSeriesData(null);
     setSiblingSeries([]);
@@ -820,6 +830,40 @@ export default function ConsultaPage() {
           <div className="mx-6 mb-6 p-4 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-3 text-red-400">
             <AlertCircle className="h-5 w-5 flex-shrink-0" />
             <p>{error}</p>
+          </div>
+        )}
+
+        {shellServiceOrders.length > 0 && !seriesData && (
+          <div className="mx-6 mb-6 p-4 bg-amber-500/10 border border-amber-500/25 rounded-xl space-y-3">
+            <div className="flex items-center gap-3 text-amber-700 dark:text-amber-300">
+              <AlertCircle className="h-5 w-5 flex-shrink-0" />
+              <p className="font-semibold">Orden encontrada sin series asociadas</p>
+            </div>
+            <p className="text-sm text-[var(--muted)]">
+              Existe una orden de servicio con el criterio buscado, pero aún no hay equipos (filas en inventario) vinculados.
+              Revise con soporte si la clasificación quedó a medias o cierre el cascarón operativo.
+            </p>
+            <ul className="text-sm space-y-2">
+              {shellServiceOrders.map((so) => (
+                <li
+                  key={so.id}
+                  className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-3 flex flex-wrap gap-x-4 gap-y-1"
+                >
+                  <span>
+                    <span className="text-[var(--muted)]">OS:</span>{' '}
+                    <span className="font-mono font-semibold text-[var(--heading)]">{so.os_label ?? '—'}</span>
+                  </span>
+                  <span>
+                    <span className="text-[var(--muted)]">Estado:</span>{' '}
+                    <span className="font-semibold">{so.status ?? '—'}</span>
+                  </span>
+                  <span>
+                    <span className="text-[var(--muted)]">S1 / main_serial:</span>{' '}
+                    <span className="font-mono">{so.main_serial ?? '—'}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
       </div>

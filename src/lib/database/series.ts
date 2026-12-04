@@ -53,9 +53,78 @@ const CANDIDATE_LIMIT = SERIES_SAFETY_LIMIT;
 // Tope del fetch de detalle (embed pesado) + longitud segura del filtro IN en la URL.
 const DETAIL_LIMIT = 300;
 
-export async function searchSeriesDetailed(filters: { os?: string, imei?: string, cliente?: string, ticket?: string, tracking?: string, box?: string }) {
+export type TraceabilityShellServiceOrder = {
+  id: string;
+  os_label: string | null;
+  status: string | null;
+  main_serial: string | null;
+};
+
+export type TraceabilityDetailedSearchResult = {
+  series: any[];
+  shellServiceOrders: TraceabilityShellServiceOrder[];
+};
+
+/** OS visibles en consulta que coinciden por main_serial / os_label pero aún no tienen filas en `series`. */
+export function pickServiceOrdersWithoutSeries(
+  orders: TraceabilityShellServiceOrder[],
+  serviceOrderIdsWithSeries: ReadonlySet<string>,
+): TraceabilityShellServiceOrder[] {
+  return orders.filter((order) => !serviceOrderIdsWithSeries.has(order.id));
+}
+
+async function findTraceabilityShellServiceOrders(
+  supabase: NonNullable<ReturnType<typeof getSupabaseBrowserClient>>,
+  filters: { os?: string; imei?: string },
+): Promise<TraceabilityShellServiceOrder[]> {
+  const vImei = filters.imei ? sanitizeOrFilterValue(filters.imei) : '';
+  const vOs = filters.os ? sanitizeOrFilterValue(filters.os) : '';
+  if (!vImei && !vOs) return [];
+
+  const orParts: string[] = [];
+  if (vImei) {
+    orParts.push(`main_serial.ilike.${vImei}`);
+    orParts.push(`main_serial.ilike.%${vImei}%`);
+  }
+  if (vOs) {
+    orParts.push(`os_label.ilike.%${vOs}%`);
+    if (/^\d+$/.test(vOs)) orParts.push(`os_number.eq.${vOs}`);
+  }
+  if (orParts.length === 0) return [];
+
+  const { data: sos, error } = await supabase
+    .from('service_orders')
+    .select('id, os_label, status, main_serial')
+    .or(orParts.join(','))
+    .limit(CANDIDATE_LIMIT);
+  if (error || !sos?.length) return [];
+
+  const ids = sos.map((row: { id: string }) => row.id);
+  const { data: seriesRows } = await supabase
+    .from('series')
+    .select('service_order_id')
+    .in('service_order_id', ids)
+    .limit(CANDIDATE_LIMIT);
+
+  const withSeries = new Set<string>(
+    (seriesRows || [])
+      .map((row: { service_order_id: string | null }) => row.service_order_id)
+      .filter((id): id is string => Boolean(id)),
+  );
+
+  return pickServiceOrdersWithoutSeries(sos as TraceabilityShellServiceOrder[], withSeries);
+}
+
+export async function searchSeriesDetailed(filters: {
+  os?: string;
+  imei?: string;
+  cliente?: string;
+  ticket?: string;
+  tracking?: string;
+  box?: string;
+}): Promise<TraceabilityDetailedSearchResult> {
   const supabase = getSupabaseBrowserClient();
-  if (!supabase) return [];
+  if (!supabase) return { series: [], shellServiceOrders: [] };
 
   // ---------------------------------------------------------------------------
   // Fase 1: resolver IDs de series candidatos con consultas LIGERAS por filtro
@@ -248,7 +317,13 @@ export async function searchSeriesDetailed(filters: { os?: string, imei?: string
       idSets.push(set);
     }
 
-    if (idSets.length === 0) return [];
+    if (idSets.length === 0) {
+      const shellServiceOrders = await findTraceabilityShellServiceOrders(supabase, {
+        imei: filters.imei,
+        os: filters.os,
+      });
+      return { series: [], shellServiceOrders };
+    }
 
     // Intersección de todos los filtros activos.
     let finalIds = [...idSets[0]];
@@ -256,7 +331,13 @@ export async function searchSeriesDetailed(filters: { os?: string, imei?: string
       const s = idSets[i];
       finalIds = finalIds.filter((id) => s.has(id));
     }
-    if (finalIds.length === 0) return [];
+    if (finalIds.length === 0) {
+      const shellServiceOrders = await findTraceabilityShellServiceOrders(supabase, {
+        imei: filters.imei,
+        os: filters.os,
+      });
+      return { series: [], shellServiceOrders };
+    }
     finalIds = finalIds.slice(0, DETAIL_LIMIT);
 
     // -------------------------------------------------------------------------
@@ -306,10 +387,10 @@ export async function searchSeriesDetailed(filters: { os?: string, imei?: string
 
     if (error) {
       console.error('Error fetching detailed series:', error);
-      return [];
+      return { series: [], shellServiceOrders: [] };
     }
 
-    return (data || []).map((row: any) => {
+    const series = (data || []).map((row: any) => {
       const reception =
         row.receptions ||
         row.service_orders?.receptions ||
@@ -331,9 +412,11 @@ export async function searchSeriesDetailed(filters: { os?: string, imei?: string
           : null,
       };
     });
+
+    return { series, shellServiceOrders: [] };
   } catch (error) {
     console.error('Error fetching detailed series:', error);
-    return [];
+    return { series: [], shellServiceOrders: [] };
   }
 }
 

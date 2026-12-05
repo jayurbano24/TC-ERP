@@ -32,6 +32,10 @@ export type ClassifyUnitSkipError = {
   code?: string;
   active_os?: string;
   active_status?: string;
+  error_category?: string;
+  is_technical_error?: boolean;
+  constraint_name?: string;
+  correlation_id?: string;
 };
 
 export type ClassifyErrorDiagnostic = {
@@ -46,6 +50,8 @@ export type ClassifyErrorDiagnostic = {
   activeStatus?: string;
   rawError?: string;
   correlationId?: string;
+  errorCategory?: string;
+  isTechnicalError?: boolean;
 };
 
 export type ClassifyBatchResult = {
@@ -63,6 +69,8 @@ export type ClassifyBatchResult = {
   unitsSkipped?: number;
   /** true cuando el RPC rechazó todas las unidades del lote (preflight o rejected_all). */
   rejectedAll?: boolean;
+  /** true cuando el fallo corresponde a un error técnico (numeración/concurrencia/integridad), no atribuible al CAC. */
+  isTechnicalError?: boolean;
 };
 
 export type BlockReturnResult = {

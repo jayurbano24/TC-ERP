@@ -83,4 +83,74 @@ describe('humanizeClassifySkipError (sintético QA)', () => {
     expect(out.title).toBe('Serie ya registrada en TC');
     expect(out.diagnostic.code).toBe('SERIAL_ACTIVE_CONFLICT');
   });
+
+  it('classifies OS_NUMBER_COLLISION as technical numbering error without attributing duplicate to CAC', () => {
+    const out = humanizeClassifySkipError(
+      {
+        main_serial: 'ZTEATV45503069491',
+        code: 'OS_NUMBER_COLLISION',
+        error_category: 'technical_numbering',
+        is_technical_error: true,
+        constraint_name: 'uq_service_orders_os_label',
+        error: 'Error técnico en la numeración de órdenes de servicio.',
+      },
+      { correlationId: 'corr-g3-num' },
+    );
+    expect(out.title).toBe('Error técnico de numeración de OS');
+    expect(out.isDuplicate).toBe(false);
+    expect(out.diagnostic.isTechnicalError).toBe(true);
+    expect(out.description).toContain('corr=corr-g3-num');
+    expect(out.description).toContain('código=OS_NUMBER_COLLISION');
+    expect(out.description).not.toContain('uq_service_orders_os_label');
+  });
+
+  it('classifies CONCURRENT_CLASSIFICATION and UNEXPECTED_UNIQUE_VIOLATION as technical errors', () => {
+    const conc = humanizeClassifySkipError(
+      {
+        main_serial: '48575443AC394CA8',
+        code: 'CONCURRENT_CLASSIFICATION',
+        is_technical_error: true,
+      },
+      { correlationId: 'corr-g3-conc' },
+    );
+    expect(conc.title).toBe('Conflicto concurrente de clasificación');
+    expect(conc.isDuplicate).toBe(false);
+    expect(conc.diagnostic.isTechnicalError).toBe(true);
+
+    const unk = humanizeClassifySkipError(
+      {
+        main_serial: '48575443AC394CA8',
+        code: 'UNEXPECTED_UNIQUE_VIOLATION',
+        is_technical_error: true,
+      },
+      { correlationId: 'corr-g3-unk' },
+    );
+    expect(unk.title).toBe('Error técnico de integridad');
+    expect(unk.isDuplicate).toBe(false);
+    expect(unk.diagnostic.isTechnicalError).toBe(true);
+  });
+
+  it('classifies ACTIVE_MAIN_SERIAL_CONFLICT and ACTIVE_SERIES_CONFLICT as operational active OS conflicts', () => {
+    const mainConflict = humanizeClassifySkipError({
+      main_serial: 'ZTEATV45503069491',
+      code: 'ACTIVE_MAIN_SERIAL_CONFLICT',
+      active_os: 'TC-100000',
+      active_status: 'INGRESADO',
+    });
+    expect(mainConflict.title).toBe('Serie ya registrada en TC');
+    expect(mainConflict.isDuplicate).toBe(true);
+    expect(mainConflict.diagnostic.isTechnicalError).toBeUndefined();
+    expect(mainConflict.description).toContain('TC-100000');
+
+    const seriesConflict = humanizeClassifySkipError({
+      main_serial: '48575443AC394CA8',
+      serial: 'SEC-01',
+      code: 'ACTIVE_SERIES_CONFLICT',
+      active_os: 'TC-100001',
+      active_status: 'EN_TALLER',
+    });
+    expect(seriesConflict.title).toBe('Serie ya registrada en TC');
+    expect(seriesConflict.isDuplicate).toBe(true);
+    expect(seriesConflict.description).toContain('TC-100001');
+  });
 });

@@ -25,6 +25,9 @@ Actualizado: 2026-12-05 (RC1 CAC `fix/cac-classify-structured-failure`).
 | 310 | Hardening | `310_sh01_p0_bodega_tx_revoke_anon.sql` | **Ausente** |
 | 311 | Hardening | `311_sh01_lab_station_device_auth.sql` | **Ausente** |
 | 312 | **CAC RC1** | `312_cac_classify_structured_total_rejection.sql` | **Presente** — única fuente ledger para RPC `rejected_all` en perfil CAC |
+| 313–315 | Reservado (no reutilizar) | — | **Ausente** — reservado por política de coordinación |
+| 316 | **INC-CAC-01 (G4)** | `316_service_orders_os_label_unbounded_digits.sql` | **Presente** — generador `os_label` sin truncamiento (PG 15+) + protección inmutabilidad |
+| 317 | **INC-CAC-01 (G3)** | `317_cac_classify_structured_unique_violation.sql` | **Presente** — `GET STACKED DIAGNOSTICS` en `classify_equipment_batch_tx_validated_write` |
 
 ## Inventario por línea de rama (migraciones numéricas ≥300 en CAC)
 

@@ -25,6 +25,8 @@ export async function mapClassifyRpcPayload(
 ): Promise<ClassifyBatchResult> {
   const payload = data as {
     rejected_all?: boolean;
+    technical_error?: boolean;
+    classification_outcome?: string;
     service_orders?: unknown[];
     series_ids?: string[];
     errors?: ClassifyUnitSkipError[];
@@ -72,6 +74,12 @@ export async function mapClassifyRpcPayload(
     errorTitle = 'No se pudo clasificar';
   }
 
+  const isTechnicalError =
+    payload?.technical_error === true ||
+    payload?.classification_outcome === 'technical_error' ||
+    diagnostic?.isTechnicalError === true ||
+    skippedErrors.some((e) => e.is_technical_error === true);
+
   return {
     data: serviceOrders.length > 0 ? serviceOrders : undefined,
     error: partialError,
@@ -88,6 +96,7 @@ export async function mapClassifyRpcPayload(
     unitsProcessed,
     unitsSkipped,
     rejectedAll: rejectedAll || undefined,
+    isTechnicalError: isTechnicalError || undefined,
   };
 }
 
@@ -148,6 +157,10 @@ async function classifyUnitWithReconcile(
       return reconciledClassifyResult(reconciled);
     }
     return { error: CLASSIFY_TIMEOUT_SAFE_MESSAGE, rpcCode: last.rpcCode };
+  }
+
+  if (last.isTechnicalError) {
+    return last;
   }
 
   const identityHint =

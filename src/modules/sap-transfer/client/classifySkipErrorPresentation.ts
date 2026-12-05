@@ -8,7 +8,21 @@ import type { HumanClassifyError } from './humanizeClassifyError';
 
 const ACTIVE_OS_CODES = new Set([
   'ACTIVE_MAIN_SERIAL_RACE',
+  'ACTIVE_MAIN_SERIAL_CONFLICT',
+  'ACTIVE_SERIES_CONFLICT',
   'SERIAL_ACTIVE_CONFLICT',
+]);
+
+const TECHNICAL_NUMBERING_CODES = new Set([
+  'OS_NUMBER_COLLISION',
+]);
+
+const TECHNICAL_CONCURRENCY_CODES = new Set([
+  'CONCURRENT_CLASSIFICATION',
+]);
+
+const TECHNICAL_INTEGRITY_CODES = new Set([
+  'UNEXPECTED_UNIQUE_VIOLATION',
 ]);
 
 const BATCH_DUPLICATE_CODES = new Set([
@@ -58,8 +72,16 @@ export function buildClassifyErrorDiagnostic(
   const isSecondarySerialConflict =
     Boolean(conflictingSerial && mainSerial && conflictingSerial !== mainSerial) && !serialSlot;
 
+  const code = skip.code?.trim() || undefined;
+  const upperCode = String(code || '').toUpperCase();
+  const isTechnicalError =
+    skip.is_technical_error === true ||
+    TECHNICAL_NUMBERING_CODES.has(upperCode) ||
+    TECHNICAL_CONCURRENCY_CODES.has(upperCode) ||
+    TECHNICAL_INTEGRITY_CODES.has(upperCode);
+
   return {
-    code: skip.code?.trim() || undefined,
+    code,
     conflictingSerial,
     mainSerial,
     serialSlot,
@@ -67,7 +89,9 @@ export function buildClassifyErrorDiagnostic(
     activeOsLabel: skip.active_os?.trim() || undefined,
     activeStatus: skip.active_status?.trim() || undefined,
     rawError: skip.error?.trim() || undefined,
-    correlationId: correlationId?.trim() || undefined,
+    correlationId: correlationId?.trim() || skip.correlation_id?.trim() || undefined,
+    errorCategory: skip.error_category?.trim() || undefined,
+    isTechnicalError: isTechnicalError || undefined,
   };
 }
 
@@ -136,6 +160,33 @@ export function humanizeClassifySkipError(
     return {
       title: 'No se pudo clasificar',
       description: `No se recibió detalle del servidor para este equipo. Intente de nuevo; si persiste, contacte soporte (${ref}).`,
+      isDuplicate: false,
+      diagnostic,
+    };
+  }
+
+  if (TECHNICAL_NUMBERING_CODES.has(code)) {
+    return {
+      title: 'Error técnico de numeración de OS',
+      description: `No se pudo generar el número de orden de servicio por una colisión interna de numeración. No es una serie duplicada; contacte a soporte técnico. Ref. soporte: ${ref}.`,
+      isDuplicate: false,
+      diagnostic,
+    };
+  }
+
+  if (TECHNICAL_CONCURRENCY_CODES.has(code)) {
+    return {
+      title: 'Conflicto concurrente de clasificación',
+      description: `Se detectó un conflicto concurrente al registrar la orden de servicio. Verifique si el equipo ya fue procesado e intente nuevamente. Ref. soporte: ${ref}.`,
+      isDuplicate: false,
+      diagnostic,
+    };
+  }
+
+  if (TECHNICAL_INTEGRITY_CODES.has(code) || diagnostic.isTechnicalError) {
+    return {
+      title: 'Error técnico de integridad',
+      description: `El servidor detectó un error técnico de integridad al crear la orden de servicio. La unidad no fue registrada; contacte a soporte técnico. Ref. soporte: ${ref}.`,
       isDuplicate: false,
       diagnostic,
     };

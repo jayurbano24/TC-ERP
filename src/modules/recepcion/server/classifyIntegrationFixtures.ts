@@ -85,7 +85,15 @@ export async function installMinimalClassifySchema(
 
     CREATE TABLE public.service_orders (
       id uuid PRIMARY KEY DEFAULT md5(random()::text || clock_timestamp()::text)::uuid,
-      os_label text NOT NULL DEFAULT ('TC-' || lpad(nextval('public.os_number_seq')::text, 5, '0')),
+      os_label text NOT NULL DEFAULT (
+        'TC-' || (
+          CASE
+            WHEN length(nextval('public.os_number_seq')::text) < 5
+              THEN lpad(currval('public.os_number_seq')::text, 5, '0')
+            ELSE currval('public.os_number_seq')::text
+          END
+        )
+      ),
       reception_id uuid,
       reception_guide_id uuid,
       sap_transfer_id uuid,

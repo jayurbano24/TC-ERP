@@ -1,5 +1,12 @@
 import type { WorkshopTabId } from '@/modules/workshop/client/workshop';
 
+/** Copia canónica de `series.current_status` desde fila API de cola Taller (sin inferir desde `etapa`). */
+export function workshopQueueRowCurrentStatusFromApi(row: {
+  current_status?: string | null;
+}): string {
+  return String(row.current_status ?? '').trim();
+}
+
 const WORKSHOP_STAGE_LABEL_BY_STATUS: Record<string, string> = {
   in_workshop: 'Diagnóstico',
   in_qc: 'Reparación',

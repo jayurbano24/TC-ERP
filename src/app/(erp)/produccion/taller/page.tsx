@@ -26,6 +26,7 @@ import {
   formatWorkshopActionStageMismatchMessage,
   isWorkshopStageMismatchErrorMessage,
   selectionMatchesWorkshopTab,
+  workshopQueueRowCurrentStatusFromApi,
   workshopStageLabelForStatus,
 } from '@/modules/workshop/shared/workshopTabStatus';
 import { useWorkshopOperateSubmitLock } from '@/modules/workshop/client/useWorkshopOperateSubmitLock';
@@ -589,6 +590,7 @@ export default function TallerPage() {
         ? new Date(displayAt).toLocaleTimeString('es-GT', { hour: 'numeric', minute: '2-digit' })
         : '',
       etapa: stageRaw,
+      current_status: workshopQueueRowCurrentStatusFromApi(t),
       responsable: responsableName,
       dbId: t.service_order_id || t.id,
       all_dbIds: t.all_dbIds?.length ? t.all_dbIds : [t.id],

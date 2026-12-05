@@ -1,7 +1,8 @@
 # TC-ERP — Validación idempotencia y concurrencia Taller
 
 **Fecha cierre QA:** 2026-12-04  
-**Línea de release (post gate):** `e9a4894` → `bccc5d7` → `7145662` → *commit QA cierre (pendiente hash)*  
+**Release candidate autorizado:** `a58583a2270ec89a569afc4efd7cffa8be6e9005`  
+**Cadena:** `e9a4894` → `bccc5d7` → `7145662` → `a58583a`  
 **Alcance:** Guardar → `operate-batch` → RPC **289** (sin migración nueva). Backoffice ZTE **excluido**.
 
 ---
@@ -14,7 +15,7 @@
 | Integración PG | **42/42** |
 | QA Playwright / API isolated | **7/7** (`npm run test:qa:workshop-idempotency`) |
 | Migraciones prod adicionales | **No** — solo despliegue app sobre **289** existente |
-| **GO despliegue** | **Sí**, despliegue **atómico** UI+API tras tu autorización (sin push automático) |
+| **SECURITY GO** | **Sí** — RC `a58583a` (§11–§13); push/deploy pendiente tu OK |
 
 ---
 
@@ -148,3 +149,114 @@ WHERE table_schema = 'public' AND table_name = 'workshop_operate_idempotency';
 ```
 
 Script de revisión cutover: `supabase/scripts/cutover_289_workshop_operate_prod_review.sql`.
+
+---
+
+## 11. Pre-Production Security Gate (P1 focalizado)
+
+**Alcance:** solo paquete Taller P1 / `operate-batch` / RPC 289. No auditoría SH-00..08 completa del ERP.
+
+### G1 — Integridad del paquete
+
+| Control | Evidencia |
+|---------|-----------|
+| Cadena de commits | `git log e9a4894^..a58583a` — 4 commits lineales verificados |
+| Checkout RC | `HEAD` = `a58583a` |
+| Archivos del RC | Solo taller + QA + docs (`git show a58583a --stat`) — **sin** KPI QC, lab gate ni ZTE |
+| Build | `npm run build` OK en árbol RC (sin `git clean`; WIP local no eliminado) |
+| Migración nueva | **Ninguna** en el RC de aplicación |
+
+### G2 — Authentication y Authorization (isolated :3001)
+
+Comando: `npm run test:qa:workshop-p1-security` → `.tmp-workshop-p1-security-gate.json` — **11/11 PASS** (2026-12-04)
+
+| ID | Cobertura explícita | Resultado |
+|----|---------------------|-----------|
+| G2-01 | Sin sesión | **401**, **0** audits / eventos en serie rechazo |
+| G2-02 | JWT inválido | **401**, **0** audits |
+| G2-03 | **JWT expirado** | **401**, **0** audits |
+| G2-04 | Sin permiso pestaña | **403**, **0** audits |
+| G2-05 | Bearer autorizado | **200**, **1** audit |
+| G2-06-cookie | **Cookies SSR ≡ Bearer** (sin `Authorization`, cookies vía `@supabase/ssr`) | **200** cookie + **200** bearer, **1** audit cookie |
+| G2-06-replay | Idempotencia mismo operador | **200** replay, audits estables |
+| G2-07 | Spoof `p_operator_id` | RPC **FORBIDDEN**, **0** audit |
+| G2-08 | **Misma `idempotency_key`, otro usuario** | A **200**, B **409**, **1** audit total |
+| G2-09 | `AUTHZ_LOGONLY` pestaña | **403** con `AUTHZ_ENFORCE` unset |
+| G2-10 | **Revocación permisos** (tras TTL caché authz 30 s) | 1.º **200**, 2.º **403**, **0** audits en serie nueva |
+
+**Notas**
+
+- `operate-batch` resuelve actor vía `resolveSessionActor` + `userId` de sesión/JWT (no metadata cliente para identidad).
+- Rechazos G2-01..04 / G2-07 / G2-10: sin mutación indebida en `erp_audit_logs` para la serie probada; G2-01 también compara `domain_events`.
+- Backlog endurecimiento SEC-001..005: §12.
+
+### G3 — PostgreSQL producción (solo lectura, proyecto `gpvocfptmsskgfpacadl`)
+
+| Control | Hallazgo |
+|---------|----------|
+| RPC `workshop_operate_batch_tx` | **Presente** (`fn_count = 1`) |
+| Firma PostgREST | `p_series_ids uuid[], p_action_name text, p_result text, p_notes text, p_diagnostics text[], p_operator_id uuid, p_operator_name text, p_idempotency_key uuid` — **compatible** con `src/` RC |
+| `def_md5` (prod) | `cb30d5d47573bcc01d18038f5c592aae` (≠ borrador cutover `56ad0c40…`; esperable si hubo parches posteriores p. ej. lab gate **sin** cambiar firma) |
+| EXECUTE | `authenticated`, `postgres` — **sin** `anon` / `PUBLIC` |
+| Tabla `workshop_operate_idempotency` | Existe; **PK** `(idempotency_key)` |
+| RLS | **Habilitado** (`relrowsecurity = true`); **sin** políticas en `pg_policies` → acceso directo PostgREST denegado por RLS; escritura vía RPC `SECURITY DEFINER` |
+| Privilegios tabla | GRANTs amplios en catálogo — **SEC-001** (control, no vuln. confirmada en P1) |
+
+**No se ejecutaron migraciones ni mutaciones en prod.**
+
+### G4 — UI escenario 03
+
+| Elemento | Estado |
+|----------|--------|
+| Interacción real drawer (cola visible) | **Bloqueada** — fila QA no visible tras login cookie en isolated (timeout) |
+| Cobertura sustituta | `useWorkshopOperateSubmitLock.test.tsx` + replay API 12 ms (`.tmp-workshop-idempotency-qa-evidence.json`) |
+| Riesgo residual | Bajo: lock síncrono antes del 1.er `await` + idempotencia servidor |
+| **Aceptación explícita requerida** | Operaciones acepta despliegue con cobertura **parcial** G4 UI |
+
+### G5 — Release
+
+| Ítem | Valor |
+|------|--------|
+| Despliegue | **Atómico** UI + API (mismo release Vercel) |
+| Commit funcional | `a58583a` (sin cambios de código taller tras gate) |
+| Commit deploy candidato | `a58583a` + commit security gate (`test(security): close workshop P1 pre-production security gate`) — solo QA/docs/npm |
+| Rollback app | Redesplegar build anterior (p. ej. `ff82990`) |
+| Rollback DB | **Compatible** — el RC no altera schema; API antigua ignora `idempotency_key` o responde 400 si solo API nueva |
+| Smoke post-deploy | 1× diag + 1× reparación con una OS prueba; verificar **1** audit; repetir POST misma key → **200** replay |
+| Monitoreo 48 h | Correlación `operate_batch` 4xx/5xx; audits Taller duplicados por `idempotency_key`; KPI QC sin spikes por 409 |
+
+---
+
+## 12. Riesgos residuales y backlog Security Hardening
+
+| ID | Tema | Clasificación | Mitigación / nota RC |
+|----|------|---------------|----------------------|
+| **SEC-001** | GRANTs PostgreSQL amplios en catálogo | Control (no vuln. confirmada P1) | RLS + RPC; endurecimiento SQL futuro |
+| **SEC-002** | Alcance idempotencia por actor/recurso | Control diseño | G2-08: key no compartida entre usuarios |
+| **SEC-003** | Auditoría global `AUTHZ_LOGONLY` | Validación ERP-wide pendiente | Taller enforce G2-09 |
+| **SEC-004** | Cobertura UI escenario 03 | Aceptación Operaciones pendiente | Lock unit + replay API |
+| **SEC-005** | TTL caché `loadUserAuthz` 30 s | Control | G2-10 tras 31 s; invalidación en admin roles |
+| — | Pestañas UI sin `idempotency_key` | Operativa | 400 `IDEMPOTENCY_KEY_REQUIRED` |
+
+---
+
+## 13. Dictamen SECURITY
+
+| Gate | Veredicto |
+|------|-----------|
+| G1 Integridad | **PASS** |
+| G2 AuthN/AuthZ | **PASS** |
+| G3 PostgreSQL prod (lectura) | **PASS** (RPC + idempotencia listos para app RC) |
+| G4 UI 03 | **PASS condicionado** (aceptación cobertura parcial) |
+| G5 Release prep | **PASS** |
+
+### **SECURITY GO**
+
+**GO** para autorizar **push/deploy del paquete de aplicación** `a58583a` cuando el responsable operativo:
+
+1. Acepte G4 UI parcial (§11-G4).  
+2. Emita autorización explícita de despliegue.  
+
+**NO-GO** si se intenta desplegar solo API o solo UI, o si prod no tuviera RPC 289 (verificado: **sí**).
+
+*Push/deploy no ejecutados en esta validación.*

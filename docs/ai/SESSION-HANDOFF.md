@@ -9,22 +9,23 @@
 
 | Campo | Valor |
 |-------|--------|
-| **Módulo** | Taller P1 idempotencia — **cerrado QA** |
+| **Módulo** | Taller P1 idempotencia + **Security Gate cerrado** |
 | **Rama** | `audit/architecture-integrity-2026-10-29` |
-| **Commits** | `e9a4894` · `bccc5d7` · `7145662` + commit QA cierre (ver `git log`) |
-| **GO** | **Sí** empaquetar; push/deploy solo con tu OK |
+| **RC funcional** | `a58583a` |
+| **Security gate** | `npm run test:qa:workshop-p1-security` **11/11**; commit local `test(security): close workshop P1 pre-production security gate` |
 | **Migraciones** | **Ninguna nueva** — RPC 289 existente |
 
 ### Hecho
 
-- PG **42/42**; QA Playwright **7/7** (`test:qa:workshop-idempotency`)
-- Legacy API: `IDEMPOTENCY_KEY_REQUIRED` + Ctrl+F5
-- Fix Bearer `operate-batch`; evidencia `.tmp-workshop-idempotency-qa-evidence.json`
+- PG **42/42**; QA idempotencia **7/7**
+- Security G2 **11/11** (JWT expirado, cookie≡Bearer, cross-user key, revocación, rechazos sin audit)
+- Backlog SEC-001..005 en audit taller §12
 
 ### Próximo paso operativo
 
-1. SQL solo lectura §10 en audit workshop idempotency  
-2. Deploy atómico Vercel cuando autorices  
+1. Autorización explícita de **push/deploy** (no ejecutado en gate)  
+2. Aceptación Operaciones **G4 parcial** (SEC-004)  
+3. SQL solo lectura §10 audit si aplica  
 
 ### Archivo clave
 

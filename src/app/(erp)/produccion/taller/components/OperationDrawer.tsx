@@ -166,6 +166,8 @@ type Props = {
   lockedRepProfile: string | null;
   lockedRepairs: string[];
   loading: boolean;
+  /** Bloqueo de Guardar (cola o envío operate); distinto de `loading` de la tabla. */
+  operateSubmitting?: boolean;
   catDiagnosticos: any[];
   catReparaciones: any[];
   catTecnologias: any[];
@@ -222,6 +224,7 @@ export const OperationDrawer = memo(function OperationDrawer({
   lockedRepProfile,
   lockedRepairs,
   loading,
+  operateSubmitting = false,
   catDiagnosticos,
   catReparaciones,
   catTecnologias,
@@ -1737,8 +1740,9 @@ export const OperationDrawer = memo(function OperationDrawer({
                 variant="primary" 
                 className="flex-[2] h-11 font-black uppercase tracking-wide text-sm bg-[#181c3a] shadow-md" 
                 disabled={
-                  loading || 
-                  !diagnosticResult || 
+                  loading ||
+                  operateSubmitting ||
+                  !diagnosticResult ||
                   repairOutcomeBlocked ||
                   Boolean(labDiagnosticExitBlocked) ||
                   (activeTab === 'diagnostico' && (!cosmeticClass || !labelStatus || selectedDiagnostics.length === 0)) ||
@@ -1750,7 +1754,11 @@ export const OperationDrawer = memo(function OperationDrawer({
                 }
                 onClick={handleCompleteOperation}
               >
-                {loading ? <Loader2 className="animate-spin w-4 h-4" /> : `Guardar ${activeTab === 'diagnostico' ? 'diagnóstico' : activeTab === 'reparacion' ? 'reparación' : 'operación'}`}
+                {operateSubmitting ? (
+                  <Loader2 className="animate-spin w-4 h-4" />
+                ) : (
+                  `Guardar ${activeTab === 'diagnostico' ? 'diagnóstico' : activeTab === 'reparacion' ? 'reparación' : 'operación'}`
+                )}
               </Button>
             </div>
             </div>

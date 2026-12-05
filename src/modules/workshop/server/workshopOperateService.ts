@@ -12,6 +12,11 @@ import {
 } from '@/modules/workshop/server/workshopDiagnosticRepairValidation';
 import { mapWorkshopOperateRpcError } from '@/modules/workshop/server/workshopOperateRpcErrors';
 import { assertLabGateDiagnosticOperate } from '@/modules/lab-certification/application/assertLabGateDiagnosticOperate';
+import {
+  expectedSeriesStatusForWorkshopAction,
+  formatWorkshopActionStageMismatchMessage,
+  workshopTabForExpectedStatus,
+} from '@/modules/workshop/shared/workshopTabStatus';
 function toOperateDataError(context: string, message: string): BusinessException {
   return new BusinessException(`${context}: ${message}`);
 }
@@ -119,7 +124,17 @@ export type WorkshopOperateParams = {
   userRole?: string;
   operatorName?: string;
   /** Clave de idempotencia (UUID); la RPC la persiste en la misma TX. */
-  idempotencyKey?: string | null;
+  idempotencyKey: string;
+};
+
+export type WorkshopOperateBatchResult = {
+  processed: number;
+  fromStatus: string | null;
+  toStatus: string | null;
+  sourceTab: string | null;
+  targetTab: string | null;
+  seriesIds: string[];
+  serviceOrderIds: string[];
 };
 
 /**
@@ -130,7 +145,7 @@ export type WorkshopOperateParams = {
 export async function operateWorkshopSeriesBatch(
   userClient: SupabaseClient,
   params: WorkshopOperateParams
-): Promise<{ processed: number }> {
+): Promise<WorkshopOperateBatchResult> {
   const {
     seriesIds,
     result,
@@ -139,10 +154,25 @@ export async function operateWorkshopSeriesBatch(
     actionName,
     userId,
     operatorName,
-    idempotencyKey = null,
+    idempotencyKey,
   } = params;
 
-  if (seriesIds.length === 0) return { processed: 0 };
+  const key = String(idempotencyKey || '').trim();
+  if (!key) {
+    throw new BusinessException('idempotency_key requerido');
+  }
+
+  if (seriesIds.length === 0) {
+    return {
+      processed: 0,
+      fromStatus: null,
+      toStatus: null,
+      sourceTab: null,
+      targetTab: null,
+      seriesIds: [],
+      serviceOrderIds: [],
+    };
+  }
 
   const admin = getSupabaseServerClient();
 
@@ -161,6 +191,23 @@ export async function operateWorkshopSeriesBatch(
       const id = String(row.id);
       seriesToOs.set(id, row.service_order_id ? String(row.service_order_id) : null);
       seriesStatus.set(id, String(row.current_status || ''));
+    }
+  }
+
+  const statusList = targetSeriesIds.map((id) => seriesStatus.get(id) || '');
+  const fromStatus = statusList[0] || '';
+  const expectedForAction = expectedSeriesStatusForWorkshopAction(actionName);
+  if (expectedForAction && fromStatus) {
+    const mismatch = targetSeriesIds.find(
+      (id) => (seriesStatus.get(id) || '') !== expectedForAction
+    );
+    if (mismatch) {
+      throw new BusinessException(
+        formatWorkshopActionStageMismatchMessage({
+          currentStatus: seriesStatus.get(mismatch) || fromStatus,
+          expectedStatus: expectedForAction,
+        })
+      );
     }
   }
 
@@ -199,6 +246,12 @@ export async function operateWorkshopSeriesBatch(
   });
 
   // p_operator_id debe coincidir con auth.uid() del JWT (la RPC lo exige; no es fuente de identidad).
+  const serviceOrderIds = [
+    ...new Set(
+      [...seriesToOs.values()].filter((id): id is string => Boolean(id)),
+    ),
+  ];
+
   const { data, error } = await userClient.rpc('workshop_operate_batch_tx', {
     p_series_ids: targetSeriesIds,
     p_action_name: actionName,
@@ -207,15 +260,26 @@ export async function operateWorkshopSeriesBatch(
     p_diagnostics: selectedDiagnostics,
     p_operator_id: userId,
     p_operator_name: operatorName ?? null,
-    p_idempotency_key: idempotencyKey,
+    p_idempotency_key: key,
   });
 
   if (error) {
     throw mapWorkshopOperateRpcError(error.message);
   }
 
-  const processed = Number(
-    (data as { processed?: number } | null)?.processed ?? targetSeriesIds.length,
-  );
-  return { processed };
+  const payload = (data || {}) as { processed?: number; next_status?: string };
+  const processed = Number(payload.processed ?? targetSeriesIds.length);
+  const toStatus = String(payload.next_status || resolveWorkshopNextStatus(result));
+  const sourceTab = workshopTabForExpectedStatus(fromStatus);
+  const targetTab = workshopTabForExpectedStatus(toStatus);
+
+  return {
+    processed,
+    fromStatus: fromStatus || null,
+    toStatus,
+    sourceTab,
+    targetTab,
+    seriesIds: targetSeriesIds,
+    serviceOrderIds,
+  };
 }

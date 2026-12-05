@@ -21,18 +21,18 @@ Plantilla para **recuperar sesiones** sin reinyectar 100K+ de historial. Copiar 
 
 | Campo | Valor |
 |-------|--------|
-| **Módulo** | Cursor context P0–P6 (cierre optimización) |
+| **Módulo** | Taller — idempotencia / anti doble Guardar |
 | **Rama git** | `audit/architecture-integrity-2026-10-29` |
 | **Commit cursor chore** | `chore(cursor): optimize scoped rules and AI workflow context` — `git log -1 --oneline` |
 | **Cambios pendientes (fuera chore)** | KPI QC WIP en `src/lib/database/kpi*`, `src/components/dashboard/kpi/*`; lab docs/scripts |
 | **Prod referencia** | `ff82990` — no deploy sin OK |
-| **Objetivo** | Scoped rules + docs AI; P0/MCP manual usuario |
+| **Objetivo** | Eliminar doble POST Guardar; idempotency UUID obligatorio |
 
 ### Hecho
 
-- P1 validado; globs `src/` + `web/src/`; engineering `alwaysApply: true`
-- Docs: `docs/ai/*`, `AGENTS.md`; perfiles MCP; matriz medición; checklist P0
-- Commit aislado `chore(cursor): optimize scoped rules and AI workflow context`
+- Lock síncrono + `operateSubmitting`; keys por lote; API idempotency required
+- Doc `docs/audits/TC-ERP-WORKSHOP-IDEMPOTENCY-VALIDATION.md`
+- Commit pendiente: `fix(workshop): prevent duplicate submissions and enforce operation idempotency`
 
 ### Decisiones arquitectónicas
 
@@ -54,9 +54,9 @@ Plantilla para **recuperar sesiones** sin reinyectar 100K+ de historial. Copiar 
 
 ### Próximos pasos
 
-1. Completar P0 en Cursor Settings
-2. Ejecutar escenarios M1–M5 y llenar matriz (valores **reales**)
-3. Commit/deploy **aparte** para KPI QC si se aprueba
+1. `npm run test:integration:workshop-operate` en isolated + QA fase 6
+2. Deploy taller fix tras OK operaciones
+3. KPI QC commit separado si se aprueba
 
 ### Archivos clave
 

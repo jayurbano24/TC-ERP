@@ -20,7 +20,15 @@ import {
   countEquipmentsInSelection,
   validateWorkshopOperateSelection,
   formatWorkshopSelectionLabel,
+  resolveOperateAttemptKeys,
 } from '@/lib/api/workshopOperate';
+import {
+  formatWorkshopActionStageMismatchMessage,
+  isWorkshopStageMismatchErrorMessage,
+  selectionMatchesWorkshopTab,
+  workshopStageLabelForStatus,
+} from '@/modules/workshop/shared/workshopTabStatus';
+import { useWorkshopOperateSubmitLock } from '@/modules/workshop/client/useWorkshopOperateSubmitLock';
 import {
   returnWorkshopInBatches,
 } from '@/lib/api/workshopReturn';
@@ -302,6 +310,8 @@ export default function TallerPage() {
     totalSeries: number;
     equipmentCount: number;
   } | null>(null);
+  const [operateAttemptKeys, setOperateAttemptKeys] = useState<string[] | null>(null);
+  const operateSubmitLock = useWorkshopOperateSubmitLock();
   const [exportingReport, setExportingReport] = useState(false);
   const [showItemDetail, setShowItemDetail] = useState<any | null>(null);
   const [hideTechCol, setHideTechCol] = useState(false);
@@ -978,11 +988,6 @@ export default function TallerPage() {
       }
     }
 
-    if (activeTab === 'reacondicionado' && diagnosticResult === 'reparacion') {
-      const confirmed = await confirmDialog({ title: 'Enviar a reparación', message: '¿Está seguro que desea enviar el equipo a Requiere Reparación (L1/L2)?', confirmText: 'Enviar' });
-      if (!confirmed) return;
-    }
-
     if (activeTab === 'diagnostico' && diagnosticResult) {
       const outcomeCheck = validateDiagnosticOutcome(
         selectedDiagnostics,
@@ -1068,15 +1073,68 @@ ${repairCorrectionChanged ? `- Reparación corregida en QC: ${selectedDiagnostic
       : activeTab === 'reacondicionado' ? 'REACONDICIONADO COMPLETADO'
       : activeTab === 'l3' ? 'REPARACIÓN L3 COMPLETADA'
       : 'OPERACIÓN COMPLETADA';
-    
+
+    const seriesIds = collectSeriesIdsFromSelection(selectedForOperation);
+    const equipmentCount = Array.isArray(selectedForOperation)
+      ? selectedForOperation.length
+      : 1;
+    const check = validateWorkshopOperateSelection(equipmentCount, seriesIds.length);
+    if (!check.ok) {
+      notify.warning(check.message);
+      return;
+    }
+
+    if (!operateSubmitLock.tryAcquire()) {
+      return;
+    }
+
     try {
-      const seriesIds = collectSeriesIdsFromSelection(selectedForOperation);
-      const equipmentCount = Array.isArray(selectedForOperation)
-        ? selectedForOperation.length
-        : 1;
-      const check = validateWorkshopOperateSelection(equipmentCount, seriesIds.length);
-      if (!check.ok) {
-        notify.warning(check.message);
+      if (activeTab === 'reacondicionado' && diagnosticResult === 'reparacion') {
+        const confirmed = await confirmDialog({
+          title: 'Enviar a reparación',
+          message:
+            '¿Está seguro que desea enviar el equipo a Requiere Reparación (L1/L2)?',
+          confirmText: 'Enviar',
+        });
+        if (!confirmed) return;
+      }
+
+      if (
+        activeTab !== 'po' &&
+        activeTab !== 'despacho' &&
+        !selectionMatchesWorkshopTab(workshopTab, selectedForOperation)
+      ) {
+        const sample = Array.isArray(selectedForOperation)
+          ? selectedForOperation[0]
+          : selectedForOperation;
+        const currentStatus = String(sample?.current_status || '');
+        notify.warning(
+          formatWorkshopActionStageMismatchMessage({
+            currentStatus: currentStatus || 'desconocido',
+            expectedStatus:
+              workshopTab === 'diagnostico'
+                ? 'in_workshop'
+                : workshopTab === 'reparacion'
+                  ? 'in_qc'
+                  : workshopTab === 'reacondicionado'
+                    ? 'ready_to_dispatch'
+                    : workshopTab === 'qc'
+                      ? 'in_validation'
+                      : workshopTab === 'l3'
+                        ? 'in_control_warehouse'
+                        : 'in_workshop',
+          }),
+          {
+            description: currentStatus
+              ? `Estado actual: ${workshopStageLabelForStatus(currentStatus)}`
+              : undefined,
+          }
+        );
+        setSelectedForOperation(null);
+        setSelectedRows([]);
+        setOperateAttemptKeys(null);
+        void queryClient.invalidateQueries({ queryKey: ['workshop-tab-counts'] });
+        void fetchTasks();
         return;
       }
 
@@ -1094,7 +1152,10 @@ ${repairCorrectionChanged ? `- Reparación corregida en QC: ${selectedDiagnostic
         equipmentCount,
       });
 
-      const processedSeries = await operateWorkshopInBatches(
+      const attemptKeys = resolveOperateAttemptKeys(seriesIds.length, operateAttemptKeys);
+      setOperateAttemptKeys(attemptKeys);
+
+      const movement = await operateWorkshopInBatches(
         {
           seriesIds,
           equipmentCount,
@@ -1102,6 +1163,7 @@ ${repairCorrectionChanged ? `- Reparación corregida en QC: ${selectedDiagnostic
           notes: finalNotes,
           selectedDiagnostics,
           actionName,
+          idempotencyKeys: attemptKeys,
         },
         (p) =>
           setOperateProgress({
@@ -1113,9 +1175,10 @@ ${repairCorrectionChanged ? `- Reparación corregida en QC: ${selectedDiagnostic
 
       notify.success(
         Array.isArray(selectedForOperation)
-          ? `${equipmentCount} equipo${equipmentCount !== 1 ? 's' : ''} trasladados (${processedSeries} series).`
-          : `Equipo trasladado completo (${processedSeries} serie${processedSeries !== 1 ? 's' : ''}).`
+          ? `${equipmentCount} equipo${equipmentCount !== 1 ? 's' : ''} trasladados (${movement.processed} series).`
+          : `Equipo trasladado completo (${movement.processed} serie${movement.processed !== 1 ? 's' : ''}).`
       );
+      setOperateAttemptKeys(null);
       setSelectedForOperation(null);
       setSelectedRows([]);
       setDiagnosticResult(null);
@@ -1129,13 +1192,22 @@ ${repairCorrectionChanged ? `- Reparación corregida en QC: ${selectedDiagnostic
       setQcChecklist(null);
       setQcLegible(null);
       setReacondTests([]);
-      // Suelta overlay antes de refrescar colas (datasets grandes en QC/L3).
       setOperateProgress(null);
       void queryClient.invalidateQueries({ queryKey: ['workshop-tab-counts'] });
       void fetchTasks();
-    } catch (error: any) {
-      notify.error('Error guardando operación', { description: error.message });
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error ? error.message : 'Error en operación de Taller';
+      notify.error('Error guardando operación', { description: message });
+      if (isWorkshopStageMismatchErrorMessage(message)) {
+        setSelectedForOperation(null);
+        setSelectedRows([]);
+        setOperateAttemptKeys(null);
+        void queryClient.invalidateQueries({ queryKey: ['workshop-tab-counts'] });
+        void fetchTasks();
+      }
     } finally {
+      operateSubmitLock.release();
       setOperateProgress(null);
     }
   };
@@ -2207,6 +2279,7 @@ ${repairCorrectionChanged ? `- Reparación corregida en QC: ${selectedDiagnostic
           lockedRepProfile={lockedRepProfile}
           lockedRepairs={lockedRepairs}
           loading={loading}
+          operateSubmitting={operateSubmitLock.submitting || Boolean(operateProgress)}
           catDiagnosticos={catDiagnosticos}
           catReparaciones={catReparaciones}
           catTecnologias={catTecnologias}

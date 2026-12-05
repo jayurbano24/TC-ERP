@@ -3,6 +3,7 @@ import {
   getWorkshopOperateBatchSize,
 } from '@/shared/constants/batchLimits';
 import { apiFetch } from '@/lib/http/apiFetch';
+import { newWorkshopAttemptIdempotencyKeys } from '@/modules/workshop/shared/workshopIdempotency';
 
 export type WorkshopOperatePayload = {
   seriesIds: string[];
@@ -10,6 +11,7 @@ export type WorkshopOperatePayload = {
   notes: string;
   selectedDiagnostics?: string[];
   actionName: string;
+  idempotencyKey: string;
 };
 
 function chunkSeriesIds(ids: string[], size: number): string[][] {
@@ -20,17 +22,50 @@ function chunkSeriesIds(ids: string[], size: number): string[][] {
   return chunks;
 }
 
-export async function operateWorkshopBatchCall(payload: WorkshopOperatePayload): Promise<number> {
+export type WorkshopOperateBatchResult = {
+  processed: number;
+  fromStatus: string | null;
+  toStatus: string | null;
+  sourceTab: string | null;
+  targetTab: string | null;
+  seriesIds: string[];
+  serviceOrderIds: string[];
+};
+
+export class WorkshopOperateHttpError extends Error {
+  readonly status: number;
+  readonly correlationId?: string;
+
+  constructor(message: string, status: number, correlationId?: string) {
+    super(message);
+    this.name = 'WorkshopOperateHttpError';
+    this.status = status;
+    this.correlationId = correlationId;
+  }
+}
+
+export async function operateWorkshopBatchCall(
+  payload: WorkshopOperatePayload
+): Promise<WorkshopOperateBatchResult> {
+  const idempotencyKey = String(payload.idempotencyKey || '').trim();
+  if (!idempotencyKey) {
+    throw new Error('idempotency_key requerido (UUID del intento de UI).');
+  }
+
   const res = await apiFetch('/api/v1/workshop/operate-batch', {
     method: 'POST',
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': idempotencyKey,
+    },
     body: JSON.stringify({
       series_ids: payload.seriesIds,
       result: payload.result,
       notes: payload.notes,
       selected_diagnostics: payload.selectedDiagnostics,
       action_name: payload.actionName,
+      idempotency_key: idempotencyKey,
     }),
   });
 
@@ -39,23 +74,39 @@ export async function operateWorkshopBatchCall(payload: WorkshopOperatePayload):
     error?: string;
     detail?: string;
     correlationId?: string;
+    processed?: number;
+    fromStatus?: string | null;
+    toStatus?: string | null;
+    sourceTab?: string | null;
+    targetTab?: string | null;
+    seriesIds?: string[];
+    serviceOrderIds?: string[];
   };
+
   if (!res.ok) {
     const base =
       data.message?.trim() ||
       data.detail?.trim() ||
       data.error?.trim() ||
       `HTTP ${res.status}`;
-    const withRef = data.correlationId
-      ? `${base} (ref: ${data.correlationId})`
-      : base;
-    throw new Error(withRef);
+    const withRef = data.correlationId ? `${base} (ref: ${data.correlationId})` : base;
+    throw new WorkshopOperateHttpError(withRef, res.status, data.correlationId);
   }
-  return Number(data.processed ?? payload.seriesIds.length);
+
+  return {
+    processed: Number(data.processed ?? payload.seriesIds.length),
+    fromStatus: data.fromStatus ?? null,
+    toStatus: data.toStatus ?? null,
+    sourceTab: data.sourceTab ?? null,
+    targetTab: data.targetTab ?? null,
+    seriesIds: Array.isArray(data.seriesIds) ? data.seriesIds.map(String) : payload.seriesIds,
+    serviceOrderIds: Array.isArray(data.serviceOrderIds)
+      ? data.serviceOrderIds.map(String)
+      : [],
+  };
 }
 
 export type WorkshopOperateProgress = {
-  /** Series ya procesadas en BD. */
   processedSeries: number;
   totalSeries: number;
   equipmentCount: number;
@@ -63,24 +114,33 @@ export type WorkshopOperateProgress = {
   batchCount: number;
 };
 
-/** Traspasa equipos en lotes de series (cada equipo mueve todas sus series juntas). */
 export async function operateWorkshopInBatches(
-  payload: Omit<WorkshopOperatePayload, 'seriesIds'> & {
+  payload: Omit<WorkshopOperatePayload, 'seriesIds' | 'idempotencyKey'> & {
     seriesIds: string[];
     equipmentCount: number;
+    idempotencyKeys: string[];
   },
   onProgress?: (p: WorkshopOperateProgress) => void
-): Promise<number> {
+): Promise<WorkshopOperateBatchResult> {
   const batchSize = getWorkshopOperateBatchSize();
   const chunks = chunkSeriesIds(payload.seriesIds, batchSize);
+  if (payload.idempotencyKeys.length !== chunks.length) {
+    throw new Error(`idempotencyKeys debe tener ${chunks.length} UUID(s) (una por lote).`);
+  }
+
   let processedSeries = 0;
+  let last: WorkshopOperateBatchResult | null = null;
+  const serviceOrderIds = new Set<string>();
 
   for (let i = 0; i < chunks.length; i++) {
-    const n = await operateWorkshopBatchCall({
+    const batch = await operateWorkshopBatchCall({
       ...payload,
       seriesIds: chunks[i],
+      idempotencyKey: payload.idempotencyKeys[i],
     });
-    processedSeries += n;
+    last = batch;
+    processedSeries += batch.processed;
+    for (const id of batch.serviceOrderIds) serviceOrderIds.add(id);
     onProgress?.({
       processedSeries,
       totalSeries: payload.seriesIds.length,
@@ -90,17 +150,35 @@ export async function operateWorkshopInBatches(
     });
   }
 
-  return processedSeries;
+  return {
+    processed: processedSeries,
+    fromStatus: last?.fromStatus ?? null,
+    toStatus: last?.toStatus ?? null,
+    sourceTab: last?.sourceTab ?? null,
+    targetTab: last?.targetTab ?? null,
+    seriesIds: payload.seriesIds,
+    serviceOrderIds: [...serviceOrderIds],
+  };
 }
 
-/** Filas seleccionadas = equipos (1 equipo ≈ 1 OS en cola). */
+export function resolveOperateAttemptKeys(
+  seriesCount: number,
+  existing: string[] | null | undefined
+): string[] {
+  const batchSize = getWorkshopOperateBatchSize();
+  const chunkCount = Math.ceil(Math.max(0, seriesCount) / batchSize) || 0;
+  if (existing && existing.length === chunkCount && existing.every(Boolean)) {
+    return existing;
+  }
+  return newWorkshopAttemptIdempotencyKeys(chunkCount);
+}
+
 export function countEquipmentsInSelection(
   items: Array<{ all_dbIds?: string[]; dbId?: string }>
 ): number {
   return items.length;
 }
 
-/** Total de registros series a actualizar (S1…S4 por equipo). */
 export function countSeriesInSelection(
   items: Array<{ all_dbIds?: string[]; dbId?: string; total_series?: number }>
 ): number {

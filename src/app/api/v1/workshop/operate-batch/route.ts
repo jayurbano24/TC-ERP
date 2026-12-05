@@ -18,7 +18,7 @@ const OperateBody = z.object({
   notes: z.string().max(8000).default(''),
   selected_diagnostics: z.array(z.string().max(200)).max(50).optional(),
   action_name: z.string().min(1).max(120),
-  idempotency_key: z.string().uuid().optional(),
+  idempotency_key: z.string().uuid(),
 });
 
 export const POST = withErrorHandler(
@@ -46,15 +46,17 @@ export const POST = withErrorHandler(
 
     const { series_ids, result, notes, selected_diagnostics, action_name, idempotency_key } =
       parsed.data;
-    const idempotencyFromHeader = req.headers.get('idempotency-key')?.trim() || null;
-    const idempotencyKey = idempotency_key ?? (
-      idempotencyFromHeader &&
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-        idempotencyFromHeader,
-      )
-        ? idempotencyFromHeader
-        : null
-    );
+
+    const headerKey = req.headers.get('idempotency-key')?.trim() || undefined;
+    if (headerKey && headerKey !== idempotency_key) {
+      return NextResponse.json(
+        {
+          error: 'VALIDATION_ERROR',
+          detail: 'Idempotency-Key del header no coincide con el body.',
+        },
+        { status: 400 }
+      );
+    }
 
     const permissionTab = workshopTabForActionName(action_name);
     if (!permissionTab) {
@@ -85,7 +87,7 @@ export const POST = withErrorHandler(
 
     const actor = await resolveSessionActor(user);
 
-    const { processed } = await operateWorkshopSeriesBatch(supabase, {
+    const resultBatch = await operateWorkshopSeriesBatch(supabase, {
       seriesIds: series_ids,
       result,
       notes,
@@ -94,17 +96,26 @@ export const POST = withErrorHandler(
       userId: user.id,
       userRole: roleData?.role,
       operatorName: actor.fullName,
-      idempotencyKey,
+      idempotencyKey: idempotency_key,
     });
 
-    const responseBody = { success: true, processed };
+    const responseBody = {
+      success: true,
+      processed: resultBatch.processed,
+      fromStatus: resultBatch.fromStatus,
+      toStatus: resultBatch.toStatus,
+      sourceTab: resultBatch.sourceTab,
+      targetTab: resultBatch.targetTab,
+      seriesIds: resultBatch.seriesIds ?? series_ids,
+      serviceOrderIds: resultBatch.serviceOrderIds ?? [],
+    };
 
     logEgress({
       route,
       module: 'taller',
       action: 'operate_batch',
       correlationId,
-      rowCount: processed,
+      rowCount: resultBatch.processed,
       bytesEstimate: estimateJsonBytes(responseBody),
       durationMs: Date.now() - started,
       status: 200,

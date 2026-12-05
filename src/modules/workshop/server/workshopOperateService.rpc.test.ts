@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 const seriesId = '00000000-0000-4000-8000-000000000001';
 const userId = '00000000-0000-4000-8000-000000000099';
+const idemKey = '40000000-0000-4000-8000-0000000000aa';
 
 const loadWorkshopCompletionBySeries = vi.fn();
 const validateEquipmentPrerequisites = vi.fn();
@@ -24,6 +25,10 @@ vi.mock('@/modules/workshop/server/workshopDiagnosticRepairValidation', () => ({
     assertWorkshopDiagnosticOutcomeAllowed(...args),
   assertWorkshopRepairsMatchDiagnostics: (...args: unknown[]) =>
     assertWorkshopRepairsMatchDiagnostics(...args),
+}));
+
+vi.mock('@/modules/lab-certification/application/assertLabGateDiagnosticOperate', () => ({
+  assertLabGateDiagnosticOperate: vi.fn().mockResolvedValue(undefined),
 }));
 
 describe('operateWorkshopSeriesBatch → workshop_operate_batch_tx', () => {
@@ -48,7 +53,7 @@ describe('operateWorkshopSeriesBatch → workshop_operate_batch_tx', () => {
 
   it('mutates via workshop_operate_batch_tx with user client (no series.update)', async () => {
     const rpc = vi.fn().mockResolvedValue({
-      data: { success: true, processed: 1 },
+      data: { success: true, processed: 1, next_status: 'in_qc' },
       error: null,
     });
     const from = vi.fn();
@@ -64,6 +69,7 @@ describe('operateWorkshopSeriesBatch → workshop_operate_batch_tx', () => {
       actionName: 'DIAGNÓSTICO INICIAL COMPLETADO',
       userId,
       operatorName: 'Op Test',
+      idempotencyKey: idemKey,
     });
 
     expect(result.processed).toBe(1);
@@ -74,7 +80,7 @@ describe('operateWorkshopSeriesBatch → workshop_operate_batch_tx', () => {
         p_action_name: 'DIAGNÓSTICO INICIAL COMPLETADO',
         p_operator_id: userId,
         p_series_ids: [seriesId],
-        p_idempotency_key: null,
+        p_idempotency_key: idemKey,
       }),
     );
     expect(from).not.toHaveBeenCalled();
@@ -96,6 +102,7 @@ describe('operateWorkshopSeriesBatch → workshop_operate_batch_tx', () => {
         selectedDiagnostics: ['00000000-0000-4000-8000-0000000000bb'],
         actionName: 'DIAGNÓSTICO INICIAL COMPLETADO',
         userId,
+        idempotencyKey: idemKey,
       }),
     ).rejects.toThrow(/TRANSITION_NOT_ALLOWED/);
   });

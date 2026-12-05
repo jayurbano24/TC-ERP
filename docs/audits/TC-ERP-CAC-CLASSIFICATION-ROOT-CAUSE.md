@@ -218,4 +218,6 @@ Reintentos legítimos con misma recepción/SAP/S1–S4 pueden reutilizar OS; con
 | Solo SQL 311 sin app | Mejor que antes (JSON), pero consumidores legacy solo ven mensaje en body |
 | Solo app sin SQL | Sin cambio (sigue RAISE) |
 
+**Gate RC1 (2026-12-05):** dictamen **PARTIAL** — colisión ledger `311` Hardening vs CAC; función certificada OOB en aislado; ver `TC-ERP-CAC-RC1-FULLSTACK-CERTIFICATION.md`.
+
 **Commit 2 pendiente:** cierre transaccional de guías (`completeCurrentGuides` early CLASIFICADO) — **no incluido en RC1**.

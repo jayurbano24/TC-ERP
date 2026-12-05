@@ -1,6 +1,6 @@
 # TC-ERP — CAC Classification Release Gate (G9)
 
-**Estado:** RC1 listo para revisión — **sin deploy / sin apply prod**  
+**Estado:** RC1 gate **PARTIAL** — ver [TC-ERP-CAC-RC1-FULLSTACK-CERTIFICATION.md](./TC-ERP-CAC-RC1-FULLSTACK-CERTIFICATION.md)  
 **Depende de:** `TC-ERP-CAC-REGRESSION-EVIDENCE.md` completo
 
 ---
@@ -47,10 +47,11 @@
 
 ## Criterio GO (RC1)
 
-- [x] G7 CAC commit-1 (ephemeral PG + unit) — ver `TC-ERP-CAC-REGRESSION-EVIDENCE.md`  
-- [ ] G7 fullstack Supabase aislado (`run-classify-fullstack.ps1`)  
-- [ ] Aprobación explícita para **commit 2** (guías) y apply prod  
-- [x] **Sin** apply prod en RC1  
+- [x] G7 ephemeral + unit (41+) + `rc1-http-contract-gate.mts`  
+- [~] G7 fullstack: HTTP auth **FAIL** en DB compartida sucia; SQL/RPC **PASS** tras OOB 311  
+- [ ] Next RC1 + Playwright toast (bloqueador CERTIFIED)  
+- [ ] Aprobación **commit 2** + renumeración migración 311  
+- [x] **Sin** apply prod  
 
 **Hash commit RC1:** `a1be9e65536fc9ec144c8cfebfb810b60f85f50c`
 

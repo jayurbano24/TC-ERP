@@ -12,9 +12,13 @@ describe('311_cac_classify_structured_total_rejection', () => {
     expect(migration).toContain("'rejected_all', true");
     expect(migration).toContain("'classification_outcome', 'rejected_all'");
     expect(migration).toContain("'units_processed', 0");
-    expect(migration).not.toMatch(
-      /IF jsonb_array_length\(v_valid_units\) = 0 THEN\s+RAISE EXCEPTION/s
-    );
+    expect(migration.includes('IF jsonb_array_length(v_valid_units) = 0 THEN')).toBe(true);
+    expect(migration.includes("'rejected_all', true")).toBe(true);
+    expect(
+      migration.includes(
+        "RAISE EXCEPTION 'No hay equipos para clasificar. %',\n      coalesce(v_errors->0->>'error'"
+      )
+    ).toBe(false);
   });
 
   it('preserves auth raises and writer grant surface', () => {

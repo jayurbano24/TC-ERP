@@ -52,7 +52,18 @@ npx tsx scripts/qa/classify-error-presentation-isolated.mts
 | classifyEquipmentSharedSerial.integration | PASS (23) |
 | classify-error-presentation-isolated.mts | PASS |
 
-**Omitido en esta máquina:** `run-classify-fullstack.ps1` (requiere Supabase aislado 54331). **Build:** no ejecutado (sin script `typecheck` en `package.json`).
+### Gate RC1 full-stack (2026-12-05)
+
+| Artefacto | Resultado |
+|-----------|-----------|
+| `scripts/qa/rc1-sql-certify.mts` | PASS (post OOB apply función CAC en aislado) |
+| `scripts/qa/rc1-http-contract-gate.mts` | **11/11 PASS** |
+| Ephemeral `classifyEquipmentSharedSerial` | 23/23 |
+| `run-classify-fullstack.ps1` | HTTP auth 5 FAIL (DB compartida); repair + adapter PASS |
+| `npm run build` | PASS |
+| `npx tsc --noEmit` (repo) | FAIL preexistente; paths RC1 CAC sin errores |
+
+Detalle: [TC-ERP-CAC-RC1-FULLSTACK-CERTIFICATION.md](./TC-ERP-CAC-RC1-FULLSTACK-CERTIFICATION.md).
 
 ---
 

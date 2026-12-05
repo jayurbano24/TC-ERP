@@ -23,7 +23,7 @@ Plantilla para **recuperar sesiones** sin reinyectar 100K+ de historial. Copiar 
 |-------|--------|
 | **Módulo** | Taller — idempotencia / anti doble Guardar |
 | **Rama git** | `audit/architecture-integrity-2026-10-29` |
-| **Commits taller** | `e9a4894` P1 + gate final (ver `git log --oneline -3`) |
+| **Commits taller** | `e9a4894` P1 · `bccc5d7` gate replay/harness/G5 |
 | **Cambios pendientes (fuera taller)** | KPI QC WIP; lab docs/scripts |
 | **Prod referencia** | `ff82990` — **NO-GO** deploy taller hasta QA manual |
 | **Objetivo** | Gate P1 Taller cerrado técnicamente |
@@ -45,8 +45,9 @@ Plantilla para **recuperar sesiones** sin reinyectar 100K+ de historial. Copiar 
 
 | Prueba | Resultado |
 |--------|-----------|
-| Validación globs (Test-Path) | PASS |
-| Vitest / build negocio | omitido (sin cambios funcionales en chore) |
+| `workshopOperateBatchTx.pg.test.ts` | PASS 17/17 |
+| `workshopIdempotency` + `workshopOperateService.rpc` unit | PASS 5/5 |
+| `test:integration:workshop-operate` | **PASS 42/42** (isolated + `ISOLATED_SUPABASE_ANON_KEY`) |
 
 ### Bloqueos
 

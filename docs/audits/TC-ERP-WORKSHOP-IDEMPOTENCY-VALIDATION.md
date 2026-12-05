@@ -88,10 +88,10 @@ Los 409 técnicos **no** crean `CONTROL DE CALIDAD COMPLETADO` ni rechazo QC; no
 
 | Suite | Comando | Resultado |
 |-------|---------|-----------|
-| Unit idempotency | `vitest` `workshopIdempotency.test.ts` | **17/17 N/A** — 3/3 PASS |
+| Unit idempotency | `vitest` `workshopIdempotency.test.ts` | 3/3 PASS |
 | Unit RPC service | `workshopOperateService.rpc.test.ts` | 2/2 PASS |
 | Integración PG taller | `vitest.pg.config.ts` `workshopOperateBatchTx.pg.test.ts` | **17/17 PASS** (incl. G5) |
-| `npm run test:integration:workshop-operate` (todos `*.pg.test.ts`) | Incluye lab-gate | **FAIL** sin `ISOLATED_*` en shell; taller **PASS** al filtrar archivo workshop |
+| `npm run test:integration:workshop-operate` | Con `ISOLATED_SUPABASE_URL`, `ISOLATED_SUPABASE_SERVICE_ROLE_KEY`, `ISOLATED_SUPABASE_ANON_KEY` desde `supabase status --workdir .supabase-isolated-work` | **42/42 PASS** (17 taller + lab-gate regresión) |
 
 Harness fix: `workshopOperateEphemeralHarness.ts` — tipo `series_status`.
 

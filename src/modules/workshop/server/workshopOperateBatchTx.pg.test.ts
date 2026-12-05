@@ -402,4 +402,41 @@ describe('workshop_operate_batch_tx PostgreSQL efímero (G1–G4)', () => {
     const audits = await admin.query(`SELECT count(*)::int AS n FROM erp_audit_logs`);
     expect(audits.rows[0].n).toBe(1);
   });
+
+  it('G5: replay con serie ya en destino (post-commit timeout) — misma key, sin audit extra', async () => {
+    const key = '40000000-0000-4000-8000-0000000000d5';
+    await asUser(admin, OP_USER_A);
+    const first = await callOperate(admin, {
+      seriesIds: [SERIES_A],
+      action: 'DIAGNÓSTICO INICIAL COMPLETADO',
+      result: 'reparacion',
+      diagnostics: [DIAG_HW],
+      operatorId: OP_USER_A,
+      idempotencyKey: key,
+    });
+    expect(first.ok).toBe(true);
+
+    await asSuperuser();
+    const st = await admin.query(
+      `SELECT current_status FROM series WHERE id = $1`,
+      [SERIES_A],
+    );
+    expect(st.rows[0].current_status).toBe('in_qc');
+
+    await asUser(aux, OP_USER_A);
+    const replay = await callOperate(aux, {
+      seriesIds: [SERIES_A],
+      action: 'DIAGNÓSTICO INICIAL COMPLETADO',
+      result: 'reparacion',
+      diagnostics: [DIAG_HW],
+      operatorId: OP_USER_A,
+      idempotencyKey: key,
+    });
+    expect(replay.ok).toBe(true);
+    if (first.ok && replay.ok) expect(replay.data).toEqual(first.data);
+
+    await admin.query('RESET ROLE');
+    const audits = await admin.query(`SELECT count(*)::int AS n FROM erp_audit_logs`);
+    expect(audits.rows[0].n).toBe(1);
+  });
 });

@@ -23,16 +23,17 @@ Plantilla para **recuperar sesiones** sin reinyectar 100K+ de historial. Copiar 
 |-------|--------|
 | **Módulo** | Taller — idempotencia / anti doble Guardar |
 | **Rama git** | `audit/architecture-integrity-2026-10-29` |
-| **Commit cursor chore** | `chore(cursor): optimize scoped rules and AI workflow context` — `git log -1 --oneline` |
-| **Cambios pendientes (fuera chore)** | KPI QC WIP en `src/lib/database/kpi*`, `src/components/dashboard/kpi/*`; lab docs/scripts |
-| **Prod referencia** | `ff82990` — no deploy sin OK |
-| **Objetivo** | Eliminar doble POST Guardar; idempotency UUID obligatorio |
+| **Commits taller** | `e9a4894` P1 + gate final (ver `git log --oneline -3`) |
+| **Cambios pendientes (fuera taller)** | KPI QC WIP; lab docs/scripts |
+| **Prod referencia** | `ff82990` — **NO-GO** deploy taller hasta QA manual |
+| **Objetivo** | Gate P1 Taller cerrado técnicamente |
 
 ### Hecho
 
-- Lock síncrono + `operateSubmitting`; keys por lote; API idempotency required
-- Doc `docs/audits/TC-ERP-WORKSHOP-IDEMPOTENCY-VALIDATION.md`
-- Commit pendiente: `fix(workshop): prevent duplicate submissions and enforce operation idempotency`
+- Isolated verify: API **54331**, PG **54332**
+- PG workshop **17/17 PASS** (G5 replay post-commit)
+- Fix replay: pre-check omitido si key ya en `workshop_operate_idempotency`
+- Dictamen: **GO técnico** / **NO-GO prod** (QA escenarios 3–4, 10–12)
 
 ### Decisiones arquitectónicas
 
@@ -54,9 +55,9 @@ Plantilla para **recuperar sesiones** sin reinyectar 100K+ de historial. Copiar 
 
 ### Próximos pasos
 
-1. `npm run test:integration:workshop-operate` en isolated + QA fase 6
-2. Deploy taller fix tras OK operaciones
-3. KPI QC commit separado si se aprueba
+1. QA manual Taller en `npm run dev:isolated` (matriz §5 escenarios M)
+2. Aprobación deploy atómico UI+API
+3. KPI QC commit separado
 
 ### Archivos clave
 

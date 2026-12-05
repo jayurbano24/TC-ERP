@@ -196,8 +196,19 @@ export async function operateWorkshopSeriesBatch(
 
   const statusList = targetSeriesIds.map((id) => seriesStatus.get(id) || '');
   const fromStatus = statusList[0] || '';
+
+  // Replay idempotente: si la clave ya confirmó, la RPC devuelve el resultado sin re-mutar.
+  // No aplicar pre-check de etapa (el equipo ya avanzó de estado).
+  const { data: priorIdem } = await admin
+    .from('workshop_operate_idempotency')
+    .select('idempotency_key')
+    .eq('idempotency_key', key)
+    .eq('operator_id', userId)
+    .maybeSingle();
+  const idempotencyReplay = Boolean(priorIdem?.idempotency_key);
+
   const expectedForAction = expectedSeriesStatusForWorkshopAction(actionName);
-  if (expectedForAction && fromStatus) {
+  if (!idempotencyReplay && expectedForAction && fromStatus) {
     const mismatch = targetSeriesIds.find(
       (id) => (seriesStatus.get(id) || '') !== expectedForAction
     );
@@ -211,39 +222,41 @@ export async function operateWorkshopSeriesBatch(
     }
   }
 
-  const completedBySeries = await loadWorkshopCompletionBySeries(admin, targetSeriesIds);
-  const prerequisiteCheck = validateEquipmentPrerequisites(
-    targetSeriesIds,
-    seriesToOs,
-    completedBySeries,
-    actionName,
-    seriesStatus
-  );
-  if (!prerequisiteCheck.ok) {
-    throw new BusinessException(prerequisiteCheck.message);
+  if (!idempotencyReplay) {
+    const completedBySeries = await loadWorkshopCompletionBySeries(admin, targetSeriesIds);
+    const prerequisiteCheck = validateEquipmentPrerequisites(
+      targetSeriesIds,
+      seriesToOs,
+      completedBySeries,
+      actionName,
+      seriesStatus
+    );
+    if (!prerequisiteCheck.ok) {
+      throw new BusinessException(prerequisiteCheck.message);
+    }
+
+    assertAllowedWorkshopResult(actionName, result);
+
+    await assertWorkshopDiagnosticOutcomeAllowed(
+      admin,
+      selectedDiagnostics,
+      result,
+      actionName,
+    );
+
+    await assertWorkshopRepairsMatchDiagnostics(
+      admin,
+      targetSeriesIds,
+      selectedDiagnostics,
+      actionName,
+    );
+
+    await assertLabGateDiagnosticOperate(admin, {
+      actionName,
+      result,
+      targetSeriesIds,
+    });
   }
-
-  assertAllowedWorkshopResult(actionName, result);
-
-  await assertWorkshopDiagnosticOutcomeAllowed(
-    admin,
-    selectedDiagnostics,
-    result,
-    actionName,
-  );
-
-  await assertWorkshopRepairsMatchDiagnostics(
-    admin,
-    targetSeriesIds,
-    selectedDiagnostics,
-    actionName,
-  );
-
-  await assertLabGateDiagnosticOperate(admin, {
-    actionName,
-    result,
-    targetSeriesIds,
-  });
 
   // p_operator_id debe coincidir con auth.uid() del JWT (la RPC lo exige; no es fuente de identidad).
   const serviceOrderIds = [

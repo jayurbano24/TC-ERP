@@ -38,8 +38,18 @@ export const POST = withErrorHandler(
     const raw = await req.json().catch(() => null);
     const parsed = OperateBody.safeParse(raw);
     if (!parsed.success) {
+      const missingIdem = parsed.error.issues.some(
+        (i) => i.path.join('.') === 'idempotency_key',
+      );
       return NextResponse.json(
-        { error: 'VALIDATION_ERROR', issues: parsed.error.flatten() },
+        {
+          error: 'VALIDATION_ERROR',
+          code: missingIdem ? 'IDEMPOTENCY_KEY_REQUIRED' : 'VALIDATION_ERROR',
+          detail: missingIdem
+            ? 'Actualice la página del Taller (Ctrl+F5) para obtener el cliente con idempotencia antes de guardar.'
+            : undefined,
+          issues: parsed.error.flatten(),
+        },
         { status: 400 }
       );
     }

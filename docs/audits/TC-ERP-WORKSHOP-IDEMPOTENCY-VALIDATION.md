@@ -1,8 +1,8 @@
 # TC-ERP — Validación idempotencia y concurrencia Taller
 
 **Fecha:** 2026-12-04  
-**Alcance:** Flujo común **Guardar** → `handleCompleteOperation` → `operateWorkshopInBatches` → `POST /api/v1/workshop/operate-batch` → `workshop_operate_batch_tx` (migración 289).  
-**Excluido:** incidente Backoffice ZTE (tarea independiente).
+**Commits:** `e9a4894` (P1) + gate final (replay + harness + G5)  
+**Alcance:** Guardar → `operate-batch` → RPC **289**. Backoffice ZTE **excluido**.
 
 ---
 
@@ -10,120 +10,126 @@
 
 | Factor | Efecto |
 |--------|--------|
-| `loading` del drawer = carga de **cola**, no envío | Botón Guardar activo durante `validateWorkshopPrerequisitesViaApi` y primer `fetch` |
-| Sin `ref`/lock antes del primer `await` | Doble clic / Enter / 12 ms → dos POST |
-| Cliente **no** enviaba `idempotency_key` | Segundo POST tras éxito del primero → RPC ve estado ya migrado → **409** (`TRANSITION_NOT_ALLOWED` / `CONFLICT`) aunque la OS ya avanzó |
-| UX ante 409 | Toast de error sin refrescar cola ni distinguir “ya confirmado” vs conflicto real |
-
-La RPC y tabla `workshop_operate_idempotency` ya implementaban G4 (replay misma key → mismo resultado, un audit). El gap era **cliente + bloqueo síncrono**.
+| `loading` = cola, no envío | Guardar activo durante prereq async |
+| Sin lock antes del 1.er `await` | Doble POST (~12 ms) |
+| Sin `idempotency_key` en cliente | 2.º POST → **409** tras éxito del 1.er |
+| Pre-check Node (gate final) | Riesgo de bloquear **replay** tras commit → corregido |
 
 ---
 
-## 2. Archivos modificados
+## 2. Entorno aislado (gate final)
 
-| Área | Archivo |
-|------|---------|
-| UI lock | `src/modules/workshop/client/useWorkshopOperateSubmitLock.ts` |
-| UI flujo | `src/app/(erp)/produccion/taller/page.tsx` |
-| Drawer | `src/app/(erp)/produccion/taller/components/OperationDrawer.tsx` |
-| API client | `src/lib/api/workshopOperate.ts` |
-| API route | `src/app/api/v1/workshop/operate-batch/route.ts` |
-| Servicio | `src/modules/workshop/server/workshopOperateService.ts` |
-| Idempotencia | `src/modules/workshop/shared/workshopIdempotency.ts` (+ test) |
-| Reconciliación UX | `src/modules/workshop/shared/workshopTabStatus.ts` |
-| Tests | `src/modules/workshop/server/workshopOperateService.rpc.test.ts` |
-
-**Sin cambios** a migración 289, RLS, gates lab, Orderry.
+| Verificación | Resultado |
+|--------------|-----------|
+| Stack `tc-erp-isolated-verify` | `supabase-isolated-reset.ps1` OK |
+| API | `http://127.0.0.1:54331` |
+| PostgreSQL | `127.0.0.1:54332` |
+| URL productiva `gpvocfptmsskgfpacadl` | **No** usada en tests PG efímeros ni reset isolated |
 
 ---
 
-## 3. Corrección aplicada
+## 3. Correcciones (P1 + gate)
 
-### Frontend
+### P1 (`e9a4894`)
 
-- `tryAcquire()` **síncrono** antes de cualquier `await` (tras validaciones locales).
-- `operateSubmitting` desacoplado de `loading` (tabla).
-- `resolveOperateAttemptKeys` + estado `operateAttemptKeys` (reintento mismo intento; clear en éxito / mismatch).
-- Comprobación `selectionMatchesWorkshopTab` antes de prereq (cola stale).
-- `finally`: `release()` del lock siempre.
+Lock síncrono, keys por lote, API key obligatoria, UX mismatch, docs.
 
-### API
+### Gate final
 
-- `idempotency_key` **obligatorio** (UUID) en body; header `Idempotency-Key` debe coincidir.
-- Respuesta incluye `fromStatus`, `toStatus`, `sourceTab`, `targetTab`, `serviceOrderIds` para refresh.
-
-### Servidor
-
-- Pre-check de estado esperado por acción (mensaje operativo alineado a RPC).
-- Pasa `p_idempotency_key` a la RPC (sin sintetizar en servidor).
-
-### UX 409 / mismatch
-
-- Si el mensaje es mismatch de etapa: cierra drawer, limpia selección, **invalida counts + `fetchTasks()`**.
-- No muestra éxito sin respuesta 200 verificable.
-- Replay idempotente: segundo POST con **misma key** → **200** y un solo audit (cubierto por tests PG existentes G4).
+1. **Replay:** si existe fila en `workshop_operate_idempotency` (mismo `operator_id` + key), se **omiten** pre-check de etapa y validaciones Node; la RPC devuelve resultado cacheado.
+2. **Harness PG:** enum `series_status` en efímero (alineado a migración 289).
+3. **Test G5:** replay con serie ya en `in_qc` — 1 audit.
+4. **API legacy:** `400` + `code: IDEMPOTENCY_KEY_REQUIRED` y mensaje **Ctrl+F5** (sin claves server-side aleatorias).
 
 ---
 
-## 4. Integridad KPI (fase 5)
+## 4. Compatibilidad de despliegue
 
-- Los **409** por transición inválida **no** insertan fila en `erp_audit_logs` (falla antes o en RPC sin completar auditoría).
-- KPI QC SSOT sigue contando solo `CONTROL DE CALIDAD COMPLETADO` con `listo` / `rechazado_qc` (`workshopQcResultPolicy`); un 409 en Reparación **no** es rechazo QC ni falla de inspector.
-- Sin cambio a reglas de bonificación.
-
----
-
-## 5. Pruebas
-
-### Ejecutadas (local)
-
-| Prueba | Resultado |
-|--------|-----------|
-| `workshopIdempotency.test.ts` | PASS 3/3 |
-| `workshopOperateService.rpc.test.ts` | PASS 2/2 |
-| `workshopOperateBatchTx.pg.test.ts` G4 (existente) | No re-ejecutado en esta sesión |
-
-### Escenarios fase 6 (entorno aislado)
-
-| # | Escenario | Estado |
-|---|-----------|--------|
-| 1–15 | Matriz manual (doble clic 12 ms, dos pestañas, timeout+retry, etc.) | **BLOCKED** — requiere `npm run test:integration:workshop-operate` + QA manual en isolated |
-
-Documentar cada escenario en tabla ampliada al correr isolated.
+| Escenario | Comportamiento | Estrategia |
+|-----------|----------------|------------|
+| UI nueva + API nueva | Key por intento, reintento conserva keys | Despliegue **atómico** (mismo release) |
+| Pestaña antigua sin key | HTTP **400** `IDEMPOTENCY_KEY_REQUIRED` | Operador recarga Taller; no operar hasta refresh |
+| API sin UI nueva | N/A | No desplegar API sola sin UI |
+| Replay red | Misma key → **200** + mismo JSON | No generar key nueva por reintento |
 
 ---
 
-## 6. Evidencia SQL (reconciliación)
+## 5. Matriz escenarios 1–15 (conciliación)
 
-Para una OS con doble POST sin idempotencia (histórico prod):
+Leyenda: **PG** = `workshopOperateBatchTx.pg.test.ts`; **D** = diseño/código; **M** = QA manual pendiente.
+
+| # | Escenario | POST esp. | HTTP | Transición | Audit/eventos | Operador | Veredicto |
+|---|-----------|-----------|------|------------|---------------|----------|-----------|
+| 1 | Doble clic 12 ms | 1 efectivo | 1×200 | 1 | 1 audit | éxito | **D PASS** — lock ref |
+| 2 | Doble envío 1 s | 1 | 1×200 | 1 | 1 | éxito | **D PASS** |
+| 3 | Teclado + botón | — | — | — | — | — | **M BLOCKED** |
+| 4 | Dos pestañas | 2 sin coord. keys | 200+409 o 200+replay* | 1 si misma key pestañas | riesgo 2 keys | confuso | **M BLOCKED** — refrescar |
+| 5 | Dos operadores misma OS | 2 | 200 + CONFLICT | 1 | 1 | 2.º bloqueado | **PG PASS** G4 sesiones |
+| 6 | Timeout post-commit | 2 misma key | 200+200 | 1 | 1 | éxito 2.º | **PG PASS** G5 |
+| 7 | Misma key payload distinto | 2 | 200 + CONFLICT RPC | 1 | 1 | error 2.º | **PG PASS** |
+| 8 | Conflicto estado legítimo | 2 sin key / distinta | 409 | 0 en 2.º | sin audit 2.º | error + refresh UX | **PG PASS** G4 obsoleto + UX |
+| 9 | Diagnóstico inicial | 1 | 200 | in_workshop→in_qc | 1 | éxito | **PG PASS** G3 |
+| 10 | Reparación | — | — | in_qc→in_validation | — | — | **M** (misma RPC; no corrida PG dedicada) |
+| 11 | Reacondicionamiento | — | — | — | — | — | **M** |
+| 12 | Control de Calidad | — | — | — | — | — | **M** |
+| 13 | Bitácora / eventos | — | 200 | — | 1:1 audit G3 | — | **PG PASS** |
+| 14 | Liberación lock tras error | — | — | — | — | UI usable | **D PASS** `finally release` |
+| 15 | Gates G1 outcomes | — | — | — | — | — | **PG PASS** G1 |
+
+\*Dos pestañas deben cada una generar su propio intento; no compartir keys entre pestañas.
+
+### KPI / 409
+
+Los 409 técnicos **no** crean `CONTROL DE CALIDAD COMPLETADO` ni rechazo QC; no impactan bonificación (sin cambio de reglas).
+
+---
+
+## 6. Pruebas ejecutadas (evidencia)
+
+| Suite | Comando | Resultado |
+|-------|---------|-----------|
+| Unit idempotency | `vitest` `workshopIdempotency.test.ts` | **17/17 N/A** — 3/3 PASS |
+| Unit RPC service | `workshopOperateService.rpc.test.ts` | 2/2 PASS |
+| Integración PG taller | `vitest.pg.config.ts` `workshopOperateBatchTx.pg.test.ts` | **17/17 PASS** (incl. G5) |
+| `npm run test:integration:workshop-operate` (todos `*.pg.test.ts`) | Incluye lab-gate | **FAIL** sin `ISOLATED_*` en shell; taller **PASS** al filtrar archivo workshop |
+
+Harness fix: `workshopOperateEphemeralHarness.ts` — tipo `series_status`.
+
+---
+
+## 7. Dictámenes por gate
+
+| Gate | Dictamen | Notas |
+|------|----------|--------|
+| **Implementación** | **PASS** | P1 + replay bypass + lock |
+| **Integración PostgreSQL (289)** | **PASS** | 17/17 workshop PG |
+| **QA funcional (UI 3–4, 10–12)** | **BLOCKED** | Playwright / operador en `dev:isolated` |
+| **Concurrencia / idempotencia** | **PASS** | G4, G5, G4 CONFLICT payload |
+| **Compatibilidad despliegue** | **PASS** | Estrategia atómica + 400 refresh |
+| **Autorización productiva** | **NO-GO** | Sin push/deploy aprobado |
+
+### GO global
+
+**NO-GO producción** hasta completar QA manual M (escenarios 3–4, 10–12) en isolated.  
+**GO técnico** para merge interno / staging con despliegue atómico UI+API.
+
+---
+
+## 8. Rollback
+
+Revert commits `fix(workshop):…` (sin migración SQL nueva).
+
+---
+
+## 9. Referencia SQL
 
 ```sql
--- Un éxito: audit con action = 'REPARACIÓN COMPLETADA' (o etapa correspondiente)
--- Segundo intento: sin audit nuevo; series.current_status ya en destino
 SELECT id, action, created_at, new_values->>'idempotency_key' AS idem
 FROM erp_audit_logs
-WHERE record_id IN (SELECT id::text FROM series WHERE service_order_id = :os_id)
-  AND module = 'Taller'
-ORDER BY created_at DESC
-LIMIT 20;
+WHERE module = 'Taller' AND record_id = :series_id
+ORDER BY created_at DESC;
+
+SELECT idempotency_key, operator_id, request_hash
+FROM workshop_operate_idempotency
+WHERE idempotency_key = :uuid;
 ```
-
-Con idempotency activa, replays comparten `idempotency_key` en `new_values` y una fila en `workshop_operate_idempotency`.
-
----
-
-## 7. Riesgos y rollback
-
-| Riesgo | Mitigación |
-|--------|------------|
-| Clientes sin key | Solo UI TC-ERP actualizada; API 400 sin UUID |
-| Lock olvidado en otro entrypoint | Flujo común unificado en `handleCompleteOperation` |
-| Rollback | Revert commit `fix(workshop):…`; no hay migración nueva |
-
----
-
-## 8. Dictamen
-
-**PASS (despliegue condicionado)** — unit tests OK; integración PG y matriz fase 6 en isolated pendientes.
-
-No push / deploy / migraciones prod sin autorización.

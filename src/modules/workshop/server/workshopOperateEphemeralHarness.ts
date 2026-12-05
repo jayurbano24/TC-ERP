@@ -65,6 +65,20 @@ export async function installWorkshopOperateSchema(client: Client): Promise<void
     EXCEPTION WHEN duplicate_object THEN NULL;
     END $$;
 
+    DO $$ BEGIN
+      CREATE TYPE public.series_status AS ENUM (
+        'in_workshop',
+        'in_qc',
+        'in_validation',
+        'ready_to_dispatch',
+        'in_control_warehouse',
+        'irreparable',
+        'in_central_warehouse',
+        'waiting_parts'
+      );
+    EXCEPTION WHEN duplicate_object THEN NULL;
+    END $$;
+
     CREATE TABLE IF NOT EXISTS public.user_roles (
       user_id uuid PRIMARY KEY,
       role public.app_role NOT NULL
@@ -74,7 +88,7 @@ export async function installWorkshopOperateSchema(client: Client): Promise<void
       id uuid PRIMARY KEY,
       serial_number text NOT NULL,
       service_order_id uuid,
-      current_status text NOT NULL,
+      current_status public.series_status NOT NULL,
       current_diagnostics uuid[] NOT NULL DEFAULT '{}',
       current_repairs uuid[] NOT NULL DEFAULT '{}',
       updated_at timestamptz NOT NULL DEFAULT now()

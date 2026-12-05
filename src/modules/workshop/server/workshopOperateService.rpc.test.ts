@@ -40,14 +40,27 @@ describe('operateWorkshopSeriesBatch → workshop_operate_batch_tx', () => {
     assertWorkshopRepairsMatchDiagnostics.mockResolvedValue(undefined);
 
     getSupabaseServerClient.mockReturnValue({
-      from: () => ({
-        select: () => ({
-          in: async () => ({
-            data: [{ id: seriesId, service_order_id: null, current_status: 'in_workshop' }],
-            error: null,
+      from: (table: string) => {
+        if (table === 'workshop_operate_idempotency') {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({ data: null, error: null }),
+                }),
+              }),
+            }),
+          };
+        }
+        return {
+          select: () => ({
+            in: async () => ({
+              data: [{ id: seriesId, service_order_id: null, current_status: 'in_workshop' }],
+              error: null,
+            }),
           }),
-        }),
-      }),
+        };
+      },
     });
   });
 

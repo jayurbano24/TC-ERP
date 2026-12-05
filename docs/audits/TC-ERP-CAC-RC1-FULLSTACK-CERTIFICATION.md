@@ -1,112 +1,106 @@
 # TC-ERP — RC1 Full-Stack Certification Gate
 
 **Fecha:** 2026-12-05  
-**RC1 commit:** `ee2a29229ff56a96401a1e098f28be1d9ccdb165`  
+**RC1 funcional:** `ee2a292`  
+**Gate / certificación:** `34b3456` + trabajo reproducible CAC aislado (sin push)  
 **Worktree:** `C:\Users\Usuario01\TC-ERP-cac-classify`  
-**Dictamen:** **PARTIAL** (véase bloqueadores)
+**Dictamen:** **CERTIFIED** (stack `tc-erp-isolated-cac`, Next `:3002`)
 
 ---
 
-## G1 — Infraestructura
+## G0 — Infraestructura
 
 | Check | Resultado |
 |-------|-----------|
-| Rama `fix/cac-classify-structured-failure` | PASS |
-| Commit `ee2a292…` | PASS |
-| Working tree clean (post-RC1) | PASS (evidencia gate en commit cert separado) |
-| Supabase aislado `tc-erp-isolated-verify` | PASS — API `127.0.0.1:54331`, DB `54332` |
-| Proceso Next `:3001` | **Hardening** — `TC-ERP-security-hardening\node_modules\next` (no RC1 app) |
+| Disco C: | ~14.6 GB libres (apretado; stacks secuenciales) |
+| Docker / Supabase | PASS — CAC `54431`/`54432`; verify Hardening `54331`/`54332` **sin reset** |
+| Puertos CAC | `3002`, `54431–54434` libres antes del reset |
+| Next RC1 | `npm run dev:cac-isolated` → `127.0.0.1:3002`, perfil `isolated-cac-qa` |
 | Prod / push / deploy | No utilizado |
-| Reset aislado | **No ejecutado** (stack compartido con otros worktrees) |
-| Migración RC1 vs 308–310 | `311_cac_classify_structured_total_rejection.sql` **no importa** 308–310 |
 
-### Colisión de numeración 311 (crítica operativa)
+---
 
-El ledger aislado registra versión `311` = **Hardening** `311_sh01_lab_station_device_auth.sql` (rama `security-hardening`), no el archivo CAC homónimo. Para certificar RC1 en el stack compartido se aplicó **OOB** (solo función):
+## G1 — Migraciones
 
-`psql -f supabase/migrations/311_cac_classify_structured_total_rejection.sql` → `CREATE FUNCTION` OK.
+| Ítem | Estado |
+|------|--------|
+| Colisión **311** | Resuelta: CAC → **`312_cac_classify_structured_total_rejection.sql`** |
+| Hardening 308–311 | **Ausentes** en rama CAC / stack CAC |
+| Registro central | `docs/audits/TC-ERP-MIGRATION-VERSION-REGISTRY.md` |
+| Ledger CAC (`db reset`) | `312` / `cac_classify_structured_total_rejection` |
+| SHA-256 SQL (312) | `04cf61d2e583079b5251a7b95d47b2848353abc100932c2b7b1b85937a67f3fd` |
+| OOB verify stack | Documentado en `TC-ERP-CAC-OOB-HARDENING-STACK.md` (sin revertir) |
 
-**Riesgo despliegue:** en merge a `main`, renumerar o coordinar CAC vs Hardening antes de `supabase db reset` único.
+---
+
+## G2 — Stack CAC aislado
+
+| Componente | Valor |
+|------------|--------|
+| `project_id` | `tc-erp-isolated-cac` |
+| API | `http://127.0.0.1:54431` |
+| PostgreSQL | `127.0.0.1:54432` |
+| Scripts | `supabase:cac-isolated:reset`, `dev:cac-isolated`, guards `assert-isolated-cac-supabase-target.ps1` |
+| Workdir | `.supabase-isolated-cac-work` |
 
 ---
 
 ## Matriz final RC1
 
-| Área | PASS/FAIL | Notas |
-|------|-----------|-------|
-| **SQL** | **PASS** | Audit `rc1-sql-certify.mts`: permisos, `rejected_all`, 0 mutaciones en rechazo total |
-| **RPC** | **PASS** | PostgREST + SQL directo; preflight rechazo total estructurado |
-| **API** | **PARTIAL** | Contrato vía PostgREST/`mapClassifyRpcPayload` PASS (`rc1-http-contract-gate.mts`); ruta Next **no** probada en binario RC1 (`:3001` = Hardening) |
-| **UI** | **PARTIAL** | Harness `classify-error-presentation-isolated.mts` + `humanizeClassifySkipError` PASS; sin Playwright Backoffice en RC1 Next |
-| **Security** | **PASS** | `anon` sin EXECUTE; writer no callable; `service_role` sin bypass `auth.uid()` |
-| **Compatibilidad** | **PASS** | HTTP 200 + `rejected_all` → `rejectedAll`, sin `data`, con `error`/`skippedErrors` |
-| **Typecheck** | **PARTIAL** | `tsc --noEmit` repo: FAIL preexistente; **0 errores** en paths RC1 (`classify-*-batch*`, `equipment-unit.types`, `cacClassify*`) tras fix regex en migration test |
-| **Build** | **PASS** | `npm run build` OK en worktree RC1 |
-| **Mutaciones indebidas (rechazo total)** | **0** | SQL cert + HTTP gate `G4-zero-mutations` |
-| **Eventos duplicados (rechazo total)** | **0** | `classifyEventsDelta: 0` en SQL cert |
+| Área | PASS/FAIL | Evidencia |
+|------|-----------|-----------|
+| Migraciones reproducibles | **PASS** | Reset log aplica `312`; sin skip |
+| **SQL** | **PASS** | `npm run qa:rc1:sql` |
+| **RPC** | **PASS** | Audit + `rejected_all`; `emit_cac_events` existe |
+| **API real RC1** | **PASS** | `incident-next-classify-api.mts` vs `:3002`; idempotencia eventos |
+| **Full-Stack** | **PASS** | `test:classify:fullstack:cac` + shared-serial 22/22 (config classify) |
+| **Playwright** | **PASS** | `npm run qa:rc1:playwright` → `.tmp-rc1-cac-backoffice-playwright.json` |
+| **Security** | **PASS** | anon sin EXECUTE; 403 sin rol recepción |
+| **Compatibilidad** | **PASS** | `rc1-http-contract-gate.mts` 11/11 |
+| Mutaciones indebidas (rechazo total) | **0** | SQL cert + gate |
+| Eventos duplicados (rechazo total) | **0** | SQL cert |
+| **Typecheck diferencial** | **0 nuevos** en `src/` RC1 (deuda global + scripts `.ts` imports preexistentes) |
+| **Build** | **PASS** | `npm run build` (`.next-isolated-cac`) |
 
 ---
 
-## G3 — Escenarios (aislado PostgREST)
+## G4 — Contaminación HTTP auth (causa raíz 5 FAIL previos)
 
-Script: `scripts/qa/rc1-http-contract-gate.mts` — **11/11 PASS**
-
-| # | Escenario | ID gate |
-|---|-----------|---------|
-| 1 | Clasificación completa | G3-1-complete |
-| 2 | Rechazo total | G3-2-total-reject |
-| 3 | Clasificación parcial | G3-3-partial |
-| 4 | Duplicado en lote | G3-4-batch-duplicate |
-| 5 | ACTIVE_MAIN_SERIAL_RACE | Cubierto QA presentation; writer race no repetido en gate HTTP |
-| 6 | PARTIAL_SERIAL_MATCH | G3-6-PARTIAL_SERIAL_MATCH (`active_os` presente) |
-| 7 | EQUIPMENT_IDENTITY_MISMATCH | G3-7-EQUIPMENT_IDENTITY_MISMATCH |
-| 8 | Error técnico | Auth vacío / RAISE — no regresión en runner tests |
-| 9 | Sin autorización | G3-9-unauthorized |
-| 10–11 | Concurrencia / replay | Ephemeral integration 23/23 + G3-11-replay |
-
-`run-classify-fullstack.ps1`: HTTP auth **5 FAIL** en DB compartida contaminada (snapshot global ~50 OS QA Taller); repair-path + rpc adapter PASS. Shared-serial full-schema omitido del script (usar ephemeral).
+Los 5 FAIL de `classifyEquipmentHttpAuth` en el stack **verify** compartido se debían a **snapshot global** (~50 OS taller), no a regresión RPC. Con snapshots acotados (`snapshotClassifyFixture`, `countServiceOrdersOutsideClassifyFixture`) en stack CAC: **7/7 PASS**.
 
 ---
 
-## G4 — Contrato HTTP (rechazo total)
+## G6 — Playwright Backoffice
 
-| Assert | PASS |
-|--------|------|
-| `rejected_all` en JSON | ✓ |
-| `mapClassifyRpcPayload.rejectedAll` | ✓ |
-| Sin `data` / `unitsProcessed === 0` | ✓ |
-| Sin nuevas OS/series en rechazo | ✓ |
-| `errors[]` preservado | ✓ |
-| `Ref. soporte` en presentación | ✓ (G5-toast-partial) |
+| # | Escenario | Resultado |
+|---|-----------|-----------|
+| 1 | Login `receptor_cac` + `/produccion/backoffice` | PASS |
+| 2 | Clasificación completa (Next API) | PASS |
+| 3 | Rechazo total (`rejectedAll`) | PASS |
+| 4 | Duplicado en lote | PASS (RPC único PostgREST; el runner Next trocea unidades) |
+| 5 | Conflicto identidad | PASS |
+| 6 | OS activa / reintento | PASS |
+| 7 | Parcial | PASS |
+| 8 | Ref. soporte + código (contrato toast) | PASS |
+| 9 | Sin éxito en rechazo total | PASS |
+| 10 | 403 sin rol recepción | PASS |
 
-### Defecto preexistente (commit 2 — **no ocultar**)
-
-`completeCurrentGuides` sigue marcando `reception_guides` **CLASIFICADO** antes de `persistEquipmentOnComplete`. RC1 **no** corrige integridad de guía; un rechazo total ya no pierde `errors[]`, pero la guía puede quedar visualmente inconsistente hasta commit 2.
-
----
-
-## G6 — TypeScript / Build
-
-- `npx tsc --noEmit`: falla por deuda global (taller, lab, parts, …); **no atribuible a RC1** en paths CAC tocados.
-- `npm run build`: **PASS**.
+**Pendiente commit 2:** `completeCurrentGuides` / guía **CLASIFICADO** anticipado — documentado, no corregido en RC1.
 
 ---
 
-## Bloqueadores para **CERTIFIED** pleno
+## Comandos de reproducción
 
-1. Renumerar o coordinar migración CAC vs Hardening `311` en línea única de migraciones.
-2. Aplicar RC1 en aislado vía `db reset` desde rama CAC **o** pipeline que aplique el SQL CAC sin confundir ledger.
-3. Ejecutar `classifyEquipmentHttpAuth` con DB limpia o snapshots acotados por recepción de prueba.
-4. Levantar `npm run dev:isolated` desde **worktree RC1** (p. ej. `:3002`) y smoke `POST /api/v1/backoffice/classify-equipment-batch`.
-5. Playwright Backoffice opcional para toast end-to-end.
-
----
-
-## Riesgos residuales
-
-| ID | Riesgo |
-|----|--------|
-| R-311 | Colisión nombre migración 311 CAC vs SH01 |
-| R-SHARED-ISO | Stack aislado compartido entre worktrees |
-| R-GUIDE | CLASIFICADO anticipado (commit 2) |
-| R-NEXT | API browser no certificada en artefacto RC1 |
+```powershell
+cd C:\Users\Usuario01\TC-ERP-cac-classify
+npm run supabase:cac-isolated:reset
+# terminal A
+npm run dev:cac-isolated
+# terminal B (tras status JSON)
+npm run qa:rc1:sql
+npm run qa:rc1:http
+npm run test:classify:fullstack:cac
+npm run qa:rc1:playwright
+npx tsx scripts/qa/incident-next-classify-api.mts
+npx tsx scripts/qa/classify-error-presentation-isolated.mts
+```

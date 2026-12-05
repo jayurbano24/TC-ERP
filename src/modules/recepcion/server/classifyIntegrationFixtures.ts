@@ -13,6 +13,39 @@ export const RECEPTION_ID_B = '10000000-0000-0000-0000-000000000002';
 export const GUIDE_ID = '20000000-0000-0000-0000-000000000001';
 export const SAP_TRANSFER_ID = '30000000-0000-0000-0000-000000000001';
 export const SAP_TRANSFER_ID_B = '30000000-0000-0000-0000-000000000002';
+/** UUIDs v4 para rutas Next (Zod `.uuid()`) en gates E2E. */
+export const RECEPTION_ID_QA = '10000000-0000-4000-8000-000000000001';
+export const SAP_TRANSFER_ID_QA = '30000000-0000-4000-8000-000000000001';
+
+const INTEGRATION_SERIALS = [
+  'HTTP1',
+  'HTTP-S2',
+  'A1X',
+  'B1X',
+  'SHARED',
+  'SHARE',
+  'S2-A',
+  'S2-B',
+  'A-NEW',
+  'B2X',
+  'B2X-ALT',
+  'X10',
+  'OK-SEC',
+  'OK-MAIN',
+  'NEW-SERIAL',
+  'RC1-OK',
+  'RC1-OK-S2',
+  'RC1-P-A',
+  'RC1-P-B',
+  'RC1-SHARED',
+  'RC1-DUP',
+  'RC1-REPLAY',
+  'RC1-RACE',
+  'RC1-RACE-S2',
+  'RC1-OTHER',
+  'ZTEATV45503069491',
+  'OTHER-UNIT',
+] as const;
 
 export type UnitPayload = { main_serial: string; all_series: string[] };
 
@@ -136,17 +169,94 @@ export async function installMinimalClassifySchema(
   if (stackMode === 'full') {
     await applySqlFile(
       client,
-      join(cwd, 'supabase', 'migrations', '311_cac_classify_structured_total_rejection.sql')
+      join(cwd, 'supabase', 'migrations', '312_cac_classify_structured_total_rejection.sql')
     );
   }
 }
 
-/** Reaplica 311 tras tests que vuelven a ejecutar 274 sobre el RPC público. */
+/** Reaplica 312 tras tests que vuelven a ejecutar 274 sobre el RPC público. */
 export async function reapplyClassifyStructuredTotalRejection(client: Client) {
   await applySqlFile(
     client,
-    join(process.cwd(), 'supabase', 'migrations', '311_cac_classify_structured_total_rejection.sql')
+    join(process.cwd(), 'supabase', 'migrations', '312_cac_classify_structured_total_rejection.sql')
   );
+}
+
+const QA_RECEPTION_IDS = [RECEPTION_ID, RECEPTION_ID_B, RECEPTION_ID_QA] as const;
+const QA_SAP_TRANSFER_IDS = [SAP_TRANSFER_ID, SAP_TRANSFER_ID_B, SAP_TRANSFER_ID_QA] as const;
+
+export async function countServiceOrdersOutsideClassifyFixture(client: Client): Promise<number> {
+  await client.query('RESET ROLE');
+  const serialKeys = INTEGRATION_SERIALS.map((s) => s.toUpperCase());
+  const { rows } = await client.query<{ c: string }>(
+    `SELECT count(*)::text AS c
+       FROM public.service_orders
+      WHERE NOT (
+        reception_id = ANY($1::uuid[])
+        OR sap_transfer_id = ANY($2::uuid[])
+        OR upper(trim(main_serial)) = ANY($3::text[])
+      )`,
+  [ [...QA_RECEPTION_IDS], [...QA_SAP_TRANSFER_IDS], serialKeys]
+  );
+  return Number(rows[0]?.c ?? 0);
+}
+
+export type ClassifyFixtureSnapshot = {
+  os: Array<{
+    id: string;
+    main_serial: string;
+    reentry_count: number;
+    status: string;
+    reception_id: string;
+    sap_transfer_id: string;
+  }>;
+  series: Array<{ serial_number: string; service_order_id: string }>;
+  cycles: Array<{ serial_number: string; service_order_id: string; unlinked_at: string | null; cycle_no: number }>;
+};
+
+/** Snapshot acotado a fixture QA CAC (evita contaminación en stacks compartidos). */
+export async function snapshotClassifyFixture(client: Client): Promise<ClassifyFixtureSnapshot> {
+  await client.query('RESET ROLE');
+  const serialKeys = INTEGRATION_SERIALS.map((s) => s.toUpperCase());
+  const params = [[...QA_RECEPTION_IDS], [...QA_SAP_TRANSFER_IDS], serialKeys] as const;
+  const scopeSql = `(
+    reception_id = ANY($1::uuid[])
+    OR sap_transfer_id = ANY($2::uuid[])
+    OR upper(trim(main_serial)) = ANY($3::text[])
+  )`;
+
+  const os = await client.query<ClassifyFixtureSnapshot['os'][number]>(
+    `SELECT id, main_serial, reentry_count, status, reception_id, sap_transfer_id
+       FROM public.service_orders
+      WHERE ${scopeSql}
+      ORDER BY main_serial, created_at`,
+    [...params]
+  );
+  const series = await client.query(
+    `SELECT s.serial_number, s.service_order_id
+       FROM public.series s
+       JOIN public.service_orders o ON o.id = s.service_order_id
+      WHERE (
+        o.reception_id = ANY($1::uuid[])
+        OR o.sap_transfer_id = ANY($2::uuid[])
+        OR upper(trim(s.serial_number)) = ANY($3::text[])
+      )
+      ORDER BY s.serial_number`,
+    [...params]
+  );
+  const cycles = await client.query(
+    `SELECT c.serial_number, c.service_order_id, c.unlinked_at, c.cycle_no
+       FROM public.service_order_serial_cycles c
+       JOIN public.service_orders o ON o.id = c.service_order_id
+      WHERE (
+        o.reception_id = ANY($1::uuid[])
+        OR o.sap_transfer_id = ANY($2::uuid[])
+        OR upper(trim(c.serial_number)) = ANY($3::text[])
+      )
+      ORDER BY c.serial_number, c.linked_at`,
+    [...params]
+  );
+  return { os: os.rows, series: series.rows, cycles: cycles.rows };
 }
 
 export async function seedContext(
@@ -213,67 +323,62 @@ export async function seedContextFullStack(
   );
 }
 
-const INTEGRATION_SERIALS = [
-  'HTTP1',
-  'HTTP-S2',
-  'A1X',
-  'B1X',
-  'SHARED',
-  'SHARE',
-  'S2-A',
-  'S2-B',
-  'A-NEW',
-  'B2X',
-  'B2X-ALT',
-  'X10',
-  'OK-SEC',
-  'OK-MAIN',
-  'NEW-SERIAL',
-] as const;
-
 export async function cleanupClassifyDataFullStack(client: Client) {
-  const params = [RECEPTION_ID, RECEPTION_ID_B, SAP_TRANSFER_ID, SAP_TRANSFER_ID_B];
+  const params = [
+    RECEPTION_ID,
+    RECEPTION_ID_B,
+    RECEPTION_ID_QA,
+    SAP_TRANSFER_ID,
+    SAP_TRANSFER_ID_B,
+    SAP_TRANSFER_ID_QA,
+  ];
   const osFilter = `SELECT id FROM public.service_orders
-    WHERE reception_id IN ($1::uuid, $2::uuid)
-       OR sap_transfer_id IN ($3::uuid, $4::uuid)
-       OR upper(trim(main_serial)) = ANY($5::text[])`;
+    WHERE reception_id IN ($1::uuid, $2::uuid, $3::uuid)
+       OR sap_transfer_id IN ($4::uuid, $5::uuid, $6::uuid)
+       OR upper(trim(main_serial)) = ANY($7::text[])`;
   const serialKeys = INTEGRATION_SERIALS.map((s) => s.toUpperCase());
   const allParams = [...params, serialKeys];
 
   await client.query(
     `DELETE FROM public.service_order_serial_cycles
      WHERE service_order_id IN (${osFilter})
-        OR upper(trim(serial_number)) = ANY($5::text[])`,
+        OR upper(trim(serial_number)) = ANY($7::text[])`,
     allParams
   );
   await client.query(
     `DELETE FROM public.series
      WHERE service_order_id IN (${osFilter})
-        OR sap_transfer_id IN ($3::uuid, $4::uuid)
-        OR upper(trim(serial_number)) = ANY($5::text[])`,
+        OR sap_transfer_id IN ($4::uuid, $5::uuid, $6::uuid)
+        OR upper(trim(serial_number)) = ANY($7::text[])`,
     allParams
   );
   await client.query(
     `DELETE FROM public.service_orders
-     WHERE reception_id IN ($1::uuid, $2::uuid)
-        OR sap_transfer_id IN ($3::uuid, $4::uuid)
-        OR upper(trim(main_serial)) = ANY($5::text[])`,
+     WHERE reception_id IN ($1::uuid, $2::uuid, $3::uuid)
+        OR sap_transfer_id IN ($4::uuid, $5::uuid, $6::uuid)
+        OR upper(trim(main_serial)) = ANY($7::text[])`,
     allParams
   );
   await client.query(
-    `DELETE FROM public.sap_transfer_documents WHERE id IN ($1::uuid, $2::uuid)`,
-    [SAP_TRANSFER_ID, SAP_TRANSFER_ID_B]
+    `DELETE FROM public.sap_transfer_documents WHERE id IN ($1::uuid, $2::uuid, $3::uuid)`,
+    [SAP_TRANSFER_ID, SAP_TRANSFER_ID_B, SAP_TRANSFER_ID_QA],
   );
   await client.query(
     `DELETE FROM public.reception_guides
-     WHERE reception_id IN ($1::uuid, $2::uuid)
+     WHERE reception_id IN ($1::uuid, $2::uuid, $3::uuid)
         OR guide_number IN ('INT-TEST-GUIDE', 'INT-TEST-GUIDE-B')`,
-    [RECEPTION_ID, RECEPTION_ID_B]
+    [RECEPTION_ID, RECEPTION_ID_B, RECEPTION_ID_QA],
   );
-  await client.query(`DELETE FROM public.receptions WHERE id IN ($1::uuid, $2::uuid)`, [
+  await client.query(`DELETE FROM public.receptions WHERE id IN ($1::uuid, $2::uuid, $3::uuid)`, [
     RECEPTION_ID,
     RECEPTION_ID_B,
+    RECEPTION_ID_QA,
   ]);
+  await client.query(
+    `DELETE FROM public.receptions
+      WHERE source = 'cac'::public.reception_source
+        AND guide_number IN ('INT-TEST-GUIDE', 'INT-TEST-GUIDE-B')`,
+  );
 }
 
 export async function classify(
@@ -292,20 +397,7 @@ export async function classify(
 }
 
 export async function snapshot(client: Client) {
-  await client.query('RESET ROLE');
-  const os = await client.query(
-    `SELECT id, main_serial, reentry_count, status, reception_id, sap_transfer_id
-       FROM public.service_orders ORDER BY main_serial, created_at`
-  );
-  const series = await client.query(
-    `SELECT serial_number, service_order_id FROM public.series ORDER BY serial_number`
-  );
-  const cycles = await client.query(
-    `SELECT serial_number, service_order_id, unlinked_at, cycle_no
-       FROM public.service_order_serial_cycles
-      ORDER BY serial_number, linked_at`
-  );
-  return { os: os.rows, series: series.rows, cycles: cycles.rows };
+  return snapshotClassifyFixture(client);
 }
 
 export async function closeEquipmentCycle(client: Client, mainSerial: string) {

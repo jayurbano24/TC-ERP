@@ -1,5 +1,5 @@
 /**
- * G2 — Certificación SQL RC1 (aislado 54332). Solo lectura + smoke RPC rechazo total.
+ * G3 — Certificación SQL RC1 (stack CAC 54432 por defecto). Solo lectura + smoke RPC rechazo total.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -17,7 +17,9 @@ import {
   snapshot,
 } from '../../src/modules/recepcion/server/classifyIntegrationFixtures.ts';
 
-const dbUrl = process.env.CLASSIFY_FULL_DATABASE_URL?.trim() || 'postgresql://postgres:postgres@127.0.0.1:54332/postgres';
+const dbUrl =
+  process.env.CLASSIFY_FULL_DATABASE_URL?.trim() ||
+  'postgresql://postgres:postgres@127.0.0.1:54432/postgres';
 
 const report: Record<string, unknown> = { dbUrl: dbUrl.replace(/:[^:@]+@/, ':***@') };
 
@@ -25,17 +27,28 @@ async function main() {
   const client = new Client({ connectionString: dbUrl });
   await client.connect();
 
-  const mig311 = readFileSync(
-    join(process.cwd(), 'supabase', 'migrations', '311_cac_classify_structured_total_rejection.sql'),
+  const mig312 = readFileSync(
+    join(process.cwd(), 'supabase', 'migrations', '312_cac_classify_structured_total_rejection.sql'),
     'utf8',
   );
-  report.migration311IndependentOf308 = !mig311.includes('308_') && !mig311.includes('309_') && !mig311.includes('310_');
+  const mig312Sha256 = await import('node:crypto').then((c) =>
+    c.createHash('sha256').update(mig312, 'utf8').digest('hex'),
+  );
+  report.migration312Sha256 = mig312Sha256;
+  report.migration312IndependentOf308 =
+    !mig312.includes('308_') && !mig312.includes('309_') && !mig312.includes('310_');
 
   const versions = await client.query<{ version: string }>(
     `SELECT version FROM supabase_migrations.schema_migrations ORDER BY version DESC LIMIT 5`,
   );
   report.latestMigrations = versions.rows.map((r) => r.version);
-  report.has311Applied = versions.rows.some((r) => r.version === '311' || r.version.includes('311'));
+  report.has312Applied = versions.rows.some(
+    (r) => r.version === '312' || r.version.includes('312_cac'),
+  );
+  const ledger312 = await client.query<{ version: string; name: string }>(
+    `SELECT version, name FROM supabase_migrations.schema_migrations WHERE version = '312' OR name LIKE '%312_cac%' LIMIT 1`,
+  );
+  report.ledger312Row = ledger312.rows[0] ?? null;
 
   const audit = await auditClassifyRpcState(client);
   report.classifyRpcAudit = audit;

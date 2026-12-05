@@ -4,6 +4,7 @@ import { Client } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   cleanupClassifyDataFullStack,
+  countServiceOrdersOutsideClassifyFixture,
   RECEPTION_ID,
   SAP_TRANSFER_ID,
   seedContextFullStack,
@@ -89,6 +90,7 @@ async function signUpUniqueUser(suffix: string) {
 
 describe.skipIf(!enabled)('classify_equipment_batch_tx HTTP auth (GoTrue + PostgREST, isolated)', () => {
   let admin: Client;
+  let foreignOsBaseline = 0;
   const unit: UnitPayload = { main_serial: 'HTTP1', all_series: ['HTTP1', 'HTTP-S2'] };
 
   beforeAll(async () => {
@@ -102,9 +104,15 @@ describe.skipIf(!enabled)('classify_equipment_batch_tx HTTP auth (GoTrue + Postg
 
   beforeEach(async () => {
     await admin.query('RESET ROLE');
+    foreignOsBaseline = await countServiceOrdersOutsideClassifyFixture(admin);
     await cleanupClassifyDataFullStack(admin);
     await seedContextFullStack(admin);
   });
+
+  async function expectScopedOsLength(expected: number) {
+    expect((await snapshot(admin)).os).toHaveLength(expected);
+    expect(await countServiceOrdersOutsideClassifyFixture(admin)).toBe(foreignOsBaseline);
+  }
 
   afterAll(async () => {
     await admin.end();
@@ -113,7 +121,7 @@ describe.skipIf(!enabled)('classify_equipment_batch_tx HTTP auth (GoTrue + Postg
   it('PostgREST: no Authorization header → rejected, no OS rows', async () => {
     const res = await postClassifyRpcViaRest({ apikey: anonKey, correlationId: 'http-no-auth' });
     expect(res.status).toBeGreaterThanOrEqual(400);
-    expect((await snapshot(admin)).os).toHaveLength(0);
+    await expectScopedOsLength(0);
   });
 
   it('PostgREST: malformed JWT → rejected', async () => {
@@ -123,7 +131,7 @@ describe.skipIf(!enabled)('classify_equipment_batch_tx HTTP auth (GoTrue + Postg
       correlationId: 'http-bad-jwt',
     });
     expect(res.status).toBeGreaterThanOrEqual(400);
-    expect((await snapshot(admin)).os).toHaveLength(0);
+    await expectScopedOsLength(0);
   });
 
   it('PostgREST: expired JWT → rejected', async () => {
@@ -138,7 +146,7 @@ describe.skipIf(!enabled)('classify_equipment_batch_tx HTTP auth (GoTrue + Postg
       correlationId: 'http-exp-jwt',
     });
     expect(res.status).toBeGreaterThanOrEqual(400);
-    expect((await snapshot(admin)).os).toHaveLength(0);
+    await expectScopedOsLength(0);
   });
 
   it('authenticated JWT (GoTrue) invokes RPC; domain event audit trail', async () => {
@@ -188,7 +196,7 @@ describe.skipIf(!enabled)('classify_equipment_batch_tx HTTP auth (GoTrue + Postg
     expect(error).toBeTruthy();
     expect(error?.message ?? '').toMatch(/Not authenticated|JWT|permission|denied/i);
     await admin.query('RESET ROLE');
-    expect((await snapshot(admin)).os).toHaveLength(0);
+    await expectScopedOsLength(0);
   });
 
   it('service_role has EXECUTE but RPC still requires auth.uid() (no bypass)', async () => {
@@ -207,7 +215,7 @@ describe.skipIf(!enabled)('classify_equipment_batch_tx HTTP auth (GoTrue + Postg
     });
     expect(error?.message ?? '').toMatch(/Not authenticated/i);
     await admin.query('RESET ROLE');
-    expect((await snapshot(admin)).os).toHaveLength(0);
+    await expectScopedOsLength(0);
   });
 
   it('authenticated user without ops role cannot write activity_costs (RLS 105)', async () => {

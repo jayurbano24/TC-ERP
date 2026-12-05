@@ -14,9 +14,13 @@ import {
 import { mapClassifyRpcPayload } from '../../src/modules/sap-transfer/infrastructure/rpc/classify-equipment-batch-runner.ts';
 import { humanizeClassifySkipError } from '../../src/modules/sap-transfer/client/classifySkipErrorPresentation.ts';
 
-const apiUrl = process.env.ISOLATED_SUPABASE_URL ?? 'http://127.0.0.1:54331';
+const apiUrl =
+  process.env.CAC_ISOLATED_SUPABASE_URL ??
+  process.env.ISOLATED_SUPABASE_URL ??
+  'http://127.0.0.1:54431';
 const anonKey = process.env.ISOLATED_SUPABASE_ANON_KEY ?? '';
-const dbUrl = process.env.CLASSIFY_FULL_DATABASE_URL ?? 'postgresql://postgres:postgres@127.0.0.1:54332/postgres';
+const dbUrl =
+  process.env.CLASSIFY_FULL_DATABASE_URL ?? 'postgresql://postgres:postgres@127.0.0.1:54432/postgres';
 
 type CaseResult = { id: string; pass: boolean; detail: unknown };
 

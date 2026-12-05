@@ -13,7 +13,7 @@
 | 2 | `fix(cac): enforce transactional guide completion` |
 | 3 | `test(cac): certify classification integrity and retries` |
 
-**Migración RC1:** `311_cac_classify_structured_total_rejection.sql` — `CREATE OR REPLACE` `classify_equipment_batch_tx` (bloque `v_valid_units = 0` → JSON; permisos y `search_path` sin cambio).
+**Migración RC1:** `312_cac_classify_structured_total_rejection.sql` (reserva **312**; **311** = Hardening) — `CREATE OR REPLACE` `classify_equipment_batch_tx` (bloque `v_valid_units = 0` → JSON; permisos y `search_path` sin cambio).
 
 ---
 

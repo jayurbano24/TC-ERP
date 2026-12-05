@@ -183,7 +183,7 @@ Reintentos legítimos con misma recepción/SAP/S1–S4 pueden reutilizar OS; con
 
 ## Commit 1 — Implementado (RC1, sin deploy)
 
-**Migración:** `311_cac_classify_structured_total_rejection.sql` (evita colisión **304** y **308–310** Hardening).
+**Migración:** `312_cac_classify_structured_total_rejection.sql` (evita colisión **311** Hardening y **308–310**).
 
 ### Contrato JSON — rechazo total preflight (después)
 

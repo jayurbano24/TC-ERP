@@ -3,17 +3,16 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const migration = readFileSync(
-  join(process.cwd(), 'supabase', 'migrations', '311_cac_classify_structured_total_rejection.sql'),
+  join(process.cwd(), 'supabase', 'migrations', '312_cac_classify_structured_total_rejection.sql'),
   'utf8'
 );
 
-describe('311_cac_classify_structured_total_rejection', () => {
+describe('312_cac_classify_structured_total_rejection', () => {
   it('returns structured JSON when preflight rejects all units', () => {
     expect(migration).toContain("'rejected_all', true");
     expect(migration).toContain("'classification_outcome', 'rejected_all'");
     expect(migration).toContain("'units_processed', 0");
     expect(migration.includes('IF jsonb_array_length(v_valid_units) = 0 THEN')).toBe(true);
-    expect(migration.includes("'rejected_all', true")).toBe(true);
     expect(
       migration.includes(
         "RAISE EXCEPTION 'No hay equipos para clasificar. %',\n      coalesce(v_errors->0->>'error'"

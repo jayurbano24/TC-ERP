@@ -1,4 +1,4 @@
--- 311 — Preflight rechazo total: JSON estructurado (rejected_all) sin RAISE.
+-- 312 — Preflight rechazo total: JSON estructurado (rejected_all) sin RAISE.
 -- Depende de classify_equipment_batch_tx post-303 (misma firma, permisos y search_path).
 -- No aplica writer ni eventos cuando v_valid_units = 0.
 

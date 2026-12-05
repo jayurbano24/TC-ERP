@@ -4,7 +4,7 @@ const MIGRATION_311 = join(
   process.cwd(),
   'supabase',
   'migrations',
-  '311_cac_classify_structured_total_rejection.sql'
+  '312_cac_classify_structured_total_rejection.sql'
 );
 import { Client } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';

@@ -23,4 +23,5 @@ alwaysApply: true
 - No mezclar módulos ni proyectos independientes.
 - Documentar causa raíz, impacto, solución y evidencia de cada cambio.
 - Solicitar aprobación antes de cambios críticos o irreversibles.
-- UX operativa: ver regla `tc-erp-operational-ux` — acciones bloqueadas con explicación, estados verificables (incl. timeout→consultar antes de reintentar), historial accesible y componentes uniformes.
+- UX operativa (taller/bodega/workshop): regla `tc-erp-operational-ux` aplica por glob o @-mention; presentación UI: `UIX-UI.mdc`.
+- Proyecto TECHCORP Lab es independiente; no mezclar entregables ni reglas de ese repo en TC-ERP.

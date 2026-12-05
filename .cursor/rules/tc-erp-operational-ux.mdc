@@ -1,9 +1,27 @@
 ---
-description: UX operativa ERP — prevenir errores, explicar bloqueos y verificar resultados
-alwaysApply: true
+description: UX operativa — taller, bodega, workshop API, gates e idempotencia (scoped)
+globs:
+  - src/app/**/produccion/**
+  - src/app/(erp)/bodega/**
+  - src/modules/workshop/**
+  - src/lib/api/workshop*.ts
+  - src/lib/database/workshop*.ts
+  - src/app/api/v1/workshop/**
+  - src/app/api/v1/warehouse/**
+  - web/src/app/**/produccion/**
+  - web/src/app/(erp)/bodega/**
+  - web/src/modules/workshop/**
+  - web/src/lib/api/workshop*.ts
+  - web/src/lib/database/workshop*.ts
+  - web/src/app/api/v1/workshop/**
+  - web/src/app/api/v1/warehouse/**
+  - supabase/migrations/*workshop*
+alwaysApply: false
 ---
 
 # TC-ERP Operational UX Standards
+
+Si no aplica por glob, @-mention esta regla al trabajar taller, bodega u `operate-batch`.
 
 El problema de UX en un ERP no es solo color o apariencia. La interfaz operativa debe **impedir errores humanos**, **explicar por qué una acción está bloqueada** y **mostrar el resultado real** de cada operación.
 

@@ -10,9 +10,12 @@ function isRemoteCloudSupabaseUrl(url: string): boolean {
   return u.includes(".supabase.co");
 }
 
-/** dev:isolated — evitar que .env.local productivo gane sobre stack 54331. */
+const isolatedQaProfiles =
+  runtimeProfile === "isolated-qa" || runtimeProfile === "isolated-cac-qa";
+
+/** dev:isolated / dev:cac-isolated — evitar que .env.local productivo gane sobre stack local. */
 const useIsolatedStack =
-  runtimeProfile === "isolated-qa" ||
+  isolatedQaProfiles ||
   (isolatedSupabaseUrl.startsWith("http://127.0.0.1:") &&
     isRemoteCloudSupabaseUrl(explicitSupabaseUrl));
 

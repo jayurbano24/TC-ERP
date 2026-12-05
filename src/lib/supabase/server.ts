@@ -18,6 +18,7 @@ function createServiceRoleClient(): SupabaseClient {
   const profile = process.env.NEXT_PUBLIC_TC_ERP_RUNTIME_PROFILE?.trim();
   const useIsolatedStack =
     profile === "isolated-qa" ||
+    profile === "isolated-cac-qa" ||
     (isolatedUrl.startsWith("http://127.0.0.1:") &&
       explicitUrl.includes(".supabase.co") &&
       !explicitUrl.includes("127.0.0.1"));

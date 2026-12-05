@@ -61,6 +61,8 @@ export type ClassifyBatchResult = {
   diagnostic?: ClassifyErrorDiagnostic;
   unitsProcessed?: number;
   unitsSkipped?: number;
+  /** true cuando el RPC rechazó todas las unidades del lote (preflight o rejected_all). */
+  rejectedAll?: boolean;
 };
 
 export type BlockReturnResult = {

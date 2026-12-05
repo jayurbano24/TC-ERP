@@ -27,9 +27,13 @@ export function mergeClassifyBatchResults(
   let unitsProcessed = 0;
   let unitsSkipped = 0;
   const fatalErrors: string[] = [];
+  let rejectedAll = false;
   const baseCorrelation = params.correlationId ?? params.receptionId;
 
   for (const part of parts) {
+    if (part.rejectedAll) {
+      rejectedAll = true;
+    }
     if (part.data?.length) {
       serviceOrders.push(...part.data);
     }
@@ -69,6 +73,10 @@ export function mergeClassifyBatchResults(
     errorTitle = human.title;
   }
 
+  if (serviceOrders.length === 0 && skippedErrors.length >= params.units.length && unitsProcessed === 0) {
+    rejectedAll = true;
+  }
+
   return {
     data: serviceOrders.length > 0 ? serviceOrders : undefined,
     error: partialError,
@@ -77,5 +85,6 @@ export function mergeClassifyBatchResults(
     skippedErrors: skippedErrors.length > 0 ? skippedErrors : undefined,
     unitsProcessed,
     unitsSkipped,
+    rejectedAll: rejectedAll || undefined,
   };
 }

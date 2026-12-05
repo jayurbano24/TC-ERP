@@ -1,6 +1,6 @@
 # TC-ERP — CAC Classification Release Gate (G9)
 
-**Estado:** PRE-RC — sin deploy  
+**Estado:** RC1 listo para revisión — **sin deploy / sin apply prod**  
 **Depende de:** `TC-ERP-CAC-REGRESSION-EVIDENCE.md` completo
 
 ---
@@ -13,7 +13,7 @@
 | 2 | `fix(cac): enforce transactional guide completion` |
 | 3 | `test(cac): certify classification integrity and retries` |
 
-**Migración propuesta:** `304_cac_classify_structured_total_rejection.sql` (nombre tentative) — reemplazo función `classify_equipment_batch_tx` bloque `v_valid_units = 0`.
+**Migración RC1:** `311_cac_classify_structured_total_rejection.sql` — `CREATE OR REPLACE` `classify_equipment_batch_tx` (bloque `v_valid_units = 0` → JSON; permisos y `search_path` sin cambio).
 
 ---
 
@@ -45,12 +45,14 @@
 
 ---
 
-## Criterio GO
+## Criterio GO (RC1)
 
-- [ ] G7 CAC-01…20 PASS en aislado  
-- [ ] G8 regresión sin nuevos TS errors en paths tocados  
-- [ ] Aprobación operaciones + auditoría causa raíz  
-- [ ] **Sin** apply prod hasta OK explícito  
+- [x] G7 CAC commit-1 (ephemeral PG + unit) — ver `TC-ERP-CAC-REGRESSION-EVIDENCE.md`  
+- [ ] G7 fullstack Supabase aislado (`run-classify-fullstack.ps1`)  
+- [ ] Aprobación explícita para **commit 2** (guías) y apply prod  
+- [x] **Sin** apply prod en RC1  
+
+**Hash commit RC1:** `a1be9e65536fc9ec144c8cfebfb810b60f85f50c`
 
 ---
 
@@ -61,4 +63,5 @@
 | `classify_equipment_batch_tx` | Ampliación contrato (RETURN vs RAISE rechazo total) |
 | Browser Backoffice | `completeCurrentGuides`, `persistEquipmentOnComplete` |
 | API `classify-equipment-batch` | Mismo runner |
-| PostgREST | Sigue HTTP 200 con payload rechazo (mejor que 400 genérico) |
+| PostgREST | HTTP 200 + JSON `rejected_all` (no éxito operativo) |
+| Runner | Campo `rejectedAll`; `data` ausente si rechazo total |

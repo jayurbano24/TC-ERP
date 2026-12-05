@@ -132,6 +132,21 @@ export async function installMinimalClassifySchema(
   for (const path of stackPaths.slice(0, endIdx)) {
     await applySqlFile(client, path);
   }
+
+  if (stackMode === 'full') {
+    await applySqlFile(
+      client,
+      join(cwd, 'supabase', 'migrations', '311_cac_classify_structured_total_rejection.sql')
+    );
+  }
+}
+
+/** Reaplica 311 tras tests que vuelven a ejecutar 274 sobre el RPC público. */
+export async function reapplyClassifyStructuredTotalRejection(client: Client) {
+  await applySqlFile(
+    client,
+    join(process.cwd(), 'supabase', 'migrations', '311_cac_classify_structured_total_rejection.sql')
+  );
 }
 
 export async function seedContext(

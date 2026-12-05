@@ -56,6 +56,37 @@ describe('runClassifyEquipmentBatchChunked', () => {
     maybeSingleMock.mockResolvedValue({ data: null, error: null });
   });
 
+  it('rechazo total estructurado (rejected_all) => error + skippedErrors, sin data', async () => {
+    rpcMock.mockResolvedValue({
+      data: {
+        rejected_all: true,
+        service_orders: [],
+        series_ids: [],
+        units_processed: 0,
+        units_skipped: 1,
+        correlation_id: 'corr-batch:u1',
+        errors: [
+          {
+            code: 'PARTIAL_SERIAL_MATCH',
+            main_serial: 'U1',
+            error: 'La serie SHARED pertenece a otra identidad de equipo activa.',
+            active_os: 'TC-90001',
+          },
+        ],
+      },
+      error: null,
+    });
+
+    const result = await runClassifyEquipmentBatchChunked(supabase, baseParams([unit('U1')]));
+
+    expect(rpcMock).toHaveBeenCalledTimes(1);
+    expect(result.rejectedAll).toBe(true);
+    expect(result.data).toBeUndefined();
+    expect(result.error).toBeDefined();
+    expect(result.skippedErrors).toHaveLength(1);
+    expect(result.unitsProcessed).toBe(0);
+  });
+
   it('no reintenta errores de negocio (serie duplicada)', async () => {
     rpcMock.mockResolvedValue({
       data: null,

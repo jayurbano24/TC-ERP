@@ -1,4 +1,11 @@
 import { join } from 'node:path';
+
+const MIGRATION_311 = join(
+  process.cwd(),
+  'supabase',
+  'migrations',
+  '311_cac_classify_structured_total_rejection.sql'
+);
 import { Client } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startEphemeralPostgres, type EphemeralPg } from './classifyEphemeralPostgres';
@@ -10,6 +17,7 @@ import {
   installMinimalClassifySchema,
   RECEPTION_ID,
   SAP_TRANSFER_ID,
+  reapplyClassifyStructuredTotalRejection,
   seedContext,
   seedContextFullStack,
   snapshot,
@@ -30,6 +38,36 @@ import {
 
 const fullStackUrl = process.env.CLASSIFY_FULL_DATABASE_URL?.trim() || '';
 const useFullStack = fullStackUrl.length > 0;
+
+type ClassifyRpcResult = {
+  rejected_all?: boolean;
+  service_orders?: unknown[];
+  errors?: Array<{ code?: string; main_serial?: string; serial?: string; active_os?: string }>;
+  units_processed?: number;
+  units_skipped?: number;
+  correlation_id?: string;
+};
+
+function classifyPayload(res: { rows: Array<{ result: ClassifyRpcResult }> }): ClassifyRpcResult {
+  return res.rows[0]!.result;
+}
+
+async function expectPreflightTotalReject(
+  client: Client,
+  units: UnitPayload | UnitPayload[],
+  expectedCode?: string
+) {
+  const res = await classify(client, units);
+  const payload = classifyPayload(res);
+  expect(payload.rejected_all).toBe(true);
+  expect(payload.service_orders).toEqual([]);
+  expect(payload.units_processed).toBe(0);
+  expect(payload.errors?.length).toBeGreaterThan(0);
+  if (expectedCode) {
+    expect(payload.errors?.some((e) => e.code === expectedCode)).toBe(true);
+  }
+  return payload;
+}
 
 let pg: EphemeralPg | undefined;
 let admin: Client;
@@ -87,6 +125,7 @@ beforeEach(async () => {
     await admin.query('RESET ROLE');
     await truncateClassifyTables(admin);
     await seedContext(admin);
+    await reapplyClassifyStructuredTotalRejection(admin);
   }
 });
 
@@ -118,6 +157,7 @@ describe(`classify_equipment_batch_tx [${useFullStack ? 'supabase full schema PG
     expect(def).toContain('EQUIPMENT_IDENTITY_MISMATCH');
     expect(def).toContain('classify_identity:');
     expect(def).toContain('classify_equipment_batch_tx_validated_write');
+    expect(def).toContain('rejected_all');
     expect(def).not.toContain('v_reentry_count := public.next_equipment_reentry_count');
   });
 
@@ -151,12 +191,15 @@ describe(`classify_equipment_batch_tx [${useFullStack ? 'supabase full schema PG
     await admin.query('RESET ROLE');
     await applySqlFile(admin, path274);
     await applySqlFile(admin, path274);
+    await applySqlFile(admin, MIGRATION_311);
     const audit = await auditClassifyRpcState(admin);
     expect(audit.publicFiveArg).toBe(true);
     expect(audit.legacyFourArg).toBe(false);
     expect(await countSerialCycleCloseTriggers(admin)).toBe(1);
     if (useFullStack) {
       await establishClassifyAuthSession(admin);
+    } else {
+      await reapplyClassifyStructuredTotalRejection(admin);
     }
     await classify(admin, { main_serial: 'A1X', all_series: ['A1X', 'SHARED'] });
   });
@@ -166,17 +209,15 @@ describe(`classify_equipment_batch_tx [${useFullStack ? 'supabase full schema PG
     async (sharedSerial) => {
       await classify(admin, { main_serial: 'A1X', all_series: ['A1X', 'SHARED'] });
 
-      const second = await classify(admin, {
-        main_serial: 'B1X',
-        all_series: ['B1X', sharedSerial],
-      }).then(
-        () => ({ rejected: false }),
-        () => ({ rejected: true })
+      const secondPayload = await expectPreflightTotalReject(
+        admin,
+        { main_serial: 'B1X', all_series: ['B1X', sharedSerial] },
+        'PARTIAL_SERIAL_MATCH'
       );
       const state = await snapshot(admin);
 
       expect({
-        secondRejected: second.rejected,
+        secondRejected: secondPayload.rejected_all === true,
         serviceOrders: state.os.map((row) => row.main_serial),
         series: state.series.map((row) => row.serial_number),
         distinctSeriesOwners: new Set(state.series.map((row) => row.service_order_id)).size,
@@ -196,9 +237,11 @@ describe(`classify_equipment_batch_tx [${useFullStack ? 'supabase full schema PG
   it('treats internal spaces and control chars as the same identity key', async () => {
     await classify(admin, { main_serial: 'A1X', all_series: ['A1X', 'SH ARE'] });
 
-    await expect(
-      classify(admin, { main_serial: 'B1X', all_series: ['B1X', 'SH\tARE'] })
-    ).rejects.toThrow(/No hay equipos para clasificar|identidad|pertenece/i);
+    await expectPreflightTotalReject(
+      admin,
+      { main_serial: 'B1X', all_series: ['B1X', 'SH\tARE'] },
+      'PARTIAL_SERIAL_MATCH'
+    );
 
     const state = await snapshot(admin);
     expect(state.os).toHaveLength(1);
@@ -285,11 +328,11 @@ describe(`classify_equipment_batch_tx [${useFullStack ? 'supabase full schema PG
   it('rejects a changed serial set (EQUIPMENT_IDENTITY_MISMATCH) instead of expanding equipment', async () => {
     await classify(admin, { main_serial: 'A1X', all_series: ['A1X', 'SHARED'] });
 
-    await expect(
-      classify(admin, { main_serial: 'A1X', all_series: ['A1X', 'SHARED', 'NEW-SERIAL'] })
-    ).rejects.toMatchObject({
-      message: expect.stringMatching(/No hay equipos para clasificar|identidad/i),
-    });
+    await expectPreflightTotalReject(
+      admin,
+      { main_serial: 'A1X', all_series: ['A1X', 'SHARED', 'NEW-SERIAL'] },
+      'EQUIPMENT_IDENTITY_MISMATCH'
+    );
 
     const state = await snapshot(admin);
     expect(state.series.map((row) => row.serial_number).sort()).toEqual(['A1X', 'SHARED']);
@@ -299,9 +342,11 @@ describe(`classify_equipment_batch_tx [${useFullStack ? 'supabase full schema PG
   it('late writer conflict (A-NEW vs B2X) leaves no partial OS for the failed unit', async () => {
     await classify(admin, { main_serial: 'A-NEW', all_series: ['A-NEW', 'B2X'] });
 
-    await expect(
-      classify(admin, { main_serial: 'B2X', all_series: ['B2X', 'B2X-ALT'] })
-    ).rejects.toThrow(/No hay equipos para clasificar|activa|identidad/i);
+    await expectPreflightTotalReject(
+      admin,
+      { main_serial: 'B2X', all_series: ['B2X', 'B2X-ALT'] },
+      'EQUIPMENT_IDENTITY_MISMATCH'
+    );
 
     const state = await snapshot(admin);
     expect(state.os.map((o) => o.main_serial)).toEqual(['A-NEW']);
@@ -313,9 +358,11 @@ describe(`classify_equipment_batch_tx [${useFullStack ? 'supabase full schema PG
   it('rolls back a unit when a secondary serial is already active elsewhere (no OK-SEC reassignment)', async () => {
     await classify(admin, { main_serial: 'X10', all_series: ['X10', 'OK-SEC'] });
 
-    await expect(
-      classify(admin, { main_serial: 'OK-MAIN', all_series: ['OK-MAIN', 'OK-SEC'] })
-    ).rejects.toThrow(/No hay equipos para clasificar|activa/i);
+    await expectPreflightTotalReject(
+      admin,
+      { main_serial: 'OK-MAIN', all_series: ['OK-MAIN', 'OK-SEC'] },
+      'PARTIAL_SERIAL_MATCH'
+    );
 
     const state = await snapshot(admin);
     expect(state.os.map((o) => o.main_serial)).toEqual(['X10']);
@@ -378,16 +425,9 @@ describe(`classify_equipment_batch_tx [${useFullStack ? 'supabase full schema PG
       const rivalPromise = classify(rival, { main_serial: 'B1X', all_series: ['B1X', 'SHARED'] });
       await hold.query('COMMIT');
 
-      const rivalResult = await withTimeout(
-        rivalPromise.then(
-          () => ({ ok: true as const }),
-          (error: unknown) => ({ ok: false as const, error })
-        ),
-        8_000,
-        'concurrent SHARED classify'
-      );
-
-      expect(rivalResult.ok).toBe(false);
+      const rivalResult = await withTimeout(rivalPromise, 8_000, 'concurrent SHARED classify');
+      const rivalPayload = classifyPayload(rivalResult);
+      expect(rivalPayload.rejected_all).toBe(true);
 
       const state = await snapshot(admin);
       expect(state.os).toHaveLength(1);
@@ -415,6 +455,40 @@ describe(`classify_equipment_batch_tx [${useFullStack ? 'supabase full schema PG
     expect(state.cycles.filter((c) => c.unlinked_at !== null)).toHaveLength(2);
     expect(state.cycles.filter((c) => c.unlinked_at === null)).toHaveLength(2);
     expect(state.cycles).toHaveLength(4);
+  });
+
+  it('CAC-15: total preflight reject leaves DB unchanged (no OS/series/cycles)', async () => {
+    const before = await snapshot(admin);
+    await expectPreflightTotalReject(
+      admin,
+      { main_serial: '', all_series: [''] },
+      'INVALID_MAIN_SERIAL'
+    );
+    expect(await snapshot(admin)).toEqual(before);
+
+    await classify(admin, { main_serial: 'ZTEATV45503069491', all_series: ['ZTEATV45503069491'] });
+    const seeded = await snapshot(admin);
+
+    await expectPreflightTotalReject(
+      admin,
+      { main_serial: 'OTHER-UNIT', all_series: ['OTHER-UNIT', 'ZTEATV45503069491'] },
+      'PARTIAL_SERIAL_MATCH'
+    );
+    const afterConflict = await snapshot(admin);
+    expect(seeded.os).toHaveLength(1);
+    expect(afterConflict).toEqual(seeded);
+  });
+
+  it('CAC-05: structured reject when main serial already active on another OS', async () => {
+    await classify(admin, { main_serial: 'RACE-MAIN', all_series: ['RACE-MAIN', 'RACE-SEC'] });
+    const payload = await expectPreflightTotalReject(
+      admin,
+      { main_serial: 'RACE-ALT', all_series: ['RACE-ALT', 'RACE-SEC'] },
+      'PARTIAL_SERIAL_MATCH'
+    );
+    expect(payload.errors?.[0]?.active_os).toBeTruthy();
+    const state = await snapshot(admin);
+    expect(state.os).toHaveLength(1);
   });
 
   it('F: anon cannot execute public or writer classify RPCs', async () => {

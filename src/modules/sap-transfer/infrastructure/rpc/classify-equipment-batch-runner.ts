@@ -24,11 +24,13 @@ export async function mapClassifyRpcPayload(
   correlationId: string,
 ): Promise<ClassifyBatchResult> {
   const payload = data as {
+    rejected_all?: boolean;
     service_orders?: unknown[];
     series_ids?: string[];
     errors?: ClassifyUnitSkipError[];
     units_processed?: number;
     units_skipped?: number;
+    correlation_id?: string;
   } | null;
 
   const serviceOrders = Array.isArray(payload?.service_orders)
@@ -45,6 +47,13 @@ export async function mapClassifyRpcPayload(
 
   const unitsProcessed = Number(payload?.units_processed ?? serviceOrders.length);
   const unitsSkipped = Number(payload?.units_skipped ?? skippedErrors.length);
+
+  const rejectedAll =
+    payload?.rejected_all === true ||
+    (serviceOrders.length === 0 &&
+      unitsProcessed === 0 &&
+      skippedErrors.length > 0 &&
+      skippedErrors.length === params.units.length);
 
   // Eventos de dominio cac.* se emiten en classify_equipment_batch_tx (migración 303+).
   // Next conserva solo reconciliación de payload; no duplica emit_domain_event post-commit.
@@ -67,10 +76,18 @@ export async function mapClassifyRpcPayload(
     data: serviceOrders.length > 0 ? serviceOrders : undefined,
     error: partialError,
     errorTitle,
-    diagnostic,
+    diagnostic: diagnostic
+      ? {
+          ...diagnostic,
+          correlationId: diagnostic.correlationId ?? payload?.correlation_id ?? correlationId,
+        }
+      : rejectedAll
+        ? { correlationId: payload?.correlation_id ?? correlationId }
+        : undefined,
     skippedErrors: skippedErrors.length > 0 ? skippedErrors : undefined,
     unitsProcessed,
     unitsSkipped,
+    rejectedAll: rejectedAll || undefined,
   };
 }
 

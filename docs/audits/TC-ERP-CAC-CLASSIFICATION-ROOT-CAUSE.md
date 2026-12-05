@@ -178,3 +178,44 @@ Reintentos legítimos con misma recepción/SAP/S1–S4 pueden reutilizar OS; con
 4. **Fase 2 opcional:** RPC `finalize_cac_guide_classification_tx` que una classify + estado guía + recepción en una TX (evaluar alcance).
 
 **Siguiente paso:** implementación en worktree aislado + matriz G7 (ver `TC-ERP-CAC-REGRESSION-EVIDENCE.md`).
+
+---
+
+## Commit 1 — Implementado (RC1, sin deploy)
+
+**Migración:** `311_cac_classify_structured_total_rejection.sql` (evita colisión **304** y **308–310** Hardening).
+
+### Contrato JSON — rechazo total preflight (después)
+
+```json
+{
+  "rejected_all": true,
+  "classification_outcome": "rejected_all",
+  "service_orders": [],
+  "series_ids": [],
+  "errors": [ { "code": "PARTIAL_SERIAL_MATCH", "main_serial": "…", "active_os": "TC-…", "error": "…" } ],
+  "units_processed": 0,
+  "units_skipped": 1,
+  "correlation_id": "<p_correlation_id | reception_id>"
+}
+```
+
+**Antes:** PostgREST `error` + mensaje plano `No hay equipos para clasificar. …` (sin `errors[]`).
+
+**Sin cambio:** éxito total, éxito parcial (`service_orders.length > 0` + `errors[]`), `RAISE` en auth / `p_units` vacío / fallos en `validated_write`.
+
+### Cliente (`mapClassifyRpcPayload`)
+
+- Detecta `rejected_all` y expone `rejectedAll` + `error` / `skippedErrors` (no trata como éxito).
+- `persistEquipmentOnComplete` sigue con `osCreatedCount === 0` si no hay `data`.
+- API `POST /api/v1/backoffice/classify-equipment-batch` devuelve HTTP **200** con `error` + `rejectedAll: true` — **no** es clasificación exitosa.
+
+### Compatibilidad despliegue
+
+| Orden seguro | Notas |
+|--------------|-------|
+| SQL **311** + app con runner actualizado | Recomendado (atomico) |
+| Solo SQL 311 sin app | Mejor que antes (JSON), pero consumidores legacy solo ven mensaje en body |
+| Solo app sin SQL | Sin cambio (sigue RAISE) |
+
+**Commit 2 pendiente:** cierre transaccional de guías (`completeCurrentGuides` early CLASIFICADO) — **no incluido en RC1**.

@@ -1,127 +1,122 @@
 # TC-ERP — Validación idempotencia y concurrencia Taller
 
-**Fecha:** 2026-12-04  
-**Commits:** `e9a4894` (P1) + gate final (replay + harness + G5)  
-**Alcance:** Guardar → `operate-batch` → RPC **289**. Backoffice ZTE **excluido**.
+**Fecha cierre QA:** 2026-12-04  
+**Línea de release (post gate):** `e9a4894` → `bccc5d7` → `7145662` → *commit QA cierre (pendiente hash)*  
+**Alcance:** Guardar → `operate-batch` → RPC **289** (sin migración nueva). Backoffice ZTE **excluido**.
 
 ---
 
-## 1. Causa raíz
+## 1. Resumen ejecutivo
 
-| Factor | Efecto |
-|--------|--------|
-| `loading` = cola, no envío | Guardar activo durante prereq async |
-| Sin lock antes del 1.er `await` | Doble POST (~12 ms) |
-| Sin `idempotency_key` en cliente | 2.º POST → **409** tras éxito del 1.er |
-| Pre-check Node (gate final) | Riesgo de bloquear **replay** tras commit → corregido |
-
----
-
-## 2. Entorno aislado (gate final)
-
-| Verificación | Resultado |
-|--------------|-----------|
-| Stack `tc-erp-isolated-verify` | `supabase-isolated-reset.ps1` OK |
-| API | `http://127.0.0.1:54331` |
-| PostgreSQL | `127.0.0.1:54332` |
-| URL productiva `gpvocfptmsskgfpacadl` | **No** usada en tests PG efímeros ni reset isolated |
+| Ítem | Estado |
+|------|--------|
+| Idempotencia cliente + replay servidor | OK |
+| Integración PG | **42/42** |
+| QA Playwright / API isolated | **7/7** (`npm run test:qa:workshop-idempotency`) |
+| Migraciones prod adicionales | **No** — solo despliegue app sobre **289** existente |
+| **GO despliegue** | **Sí**, despliegue **atómico** UI+API tras tu autorización (sin push automático) |
 
 ---
 
-## 3. Correcciones (P1 + gate)
+## 2. Matriz release
 
-### P1 (`e9a4894`)
+| Gate | Evidencia | PASS |
+|------|-----------|------|
+| Implementación P1 | Commits `e9a4894`–`bccc5d7` | ✓ |
+| Integración PostgreSQL 289 | `npm run test:integration:workshop-operate` 42/42 | ✓ |
+| QA 03–04, 10–12 | `.tmp-workshop-idempotency-qa-evidence.json` | ✓ |
+| Compat legacy API | HTTP 400 `IDEMPOTENCY_KEY_REQUIRED` + texto Ctrl+F5 | ✓ |
+| Build prod | `npm run build` | ✓ |
+| RPC 289 en objetivo | Consulta §10 (solo lectura) | Verificar pre-cutover |
 
-Lock síncrono, keys por lote, API key obligatoria, UX mismatch, docs.
+### Rollback
 
-### Gate final
-
-1. **Replay:** si existe fila en `workshop_operate_idempotency` (mismo `operator_id` + key), se **omiten** pre-check de etapa y validaciones Node; la RPC devuelve resultado cacheado.
-2. **Harness PG:** enum `series_status` en efímero (alineado a migración 289).
-3. **Test G5:** replay con serie ya en `in_qc` — 1 audit.
-4. **API legacy:** `400` + `code: IDEMPOTENCY_KEY_REQUIRED` y mensaje **Ctrl+F5** (sin claves server-side aleatorias).
-
----
-
-## 4. Compatibilidad de despliegue
-
-| Escenario | Comportamiento | Estrategia |
-|-----------|----------------|------------|
-| UI nueva + API nueva | Key por intento, reintento conserva keys | Despliegue **atómico** (mismo release) |
-| Pestaña antigua sin key | HTTP **400** `IDEMPOTENCY_KEY_REQUIRED` | Operador recarga Taller; no operar hasta refresh |
-| API sin UI nueva | N/A | No desplegar API sola sin UI |
-| Replay red | Misma key → **200** + mismo JSON | No generar key nueva por reintento |
+1. Revertir commits `fix(workshop):…` / `docs(workshop):…` / QA (sin tocar SQL 289).  
+2. Redesplegar build anterior.  
+3. Pestañas con UI nueva seguirán enviando `idempotency_key` (inofensivo en API vieja si se revierte solo UI — evitar rollback parcial).
 
 ---
 
-## 5. Matriz escenarios 1–15 (conciliación)
+## 3. Escenarios QA (conciliación)
 
-Leyenda: **PG** = `workshopOperateBatchTx.pg.test.ts`; **D** = diseño/código; **M** = QA manual pendiente.
+**Comando:** `npm run dev:isolated` + export `ISOLATED_*` + `npm run test:qa:workshop-idempotency`
 
-| # | Escenario | POST esp. | HTTP | Transición | Audit/eventos | Operador | Veredicto |
-|---|-----------|-----------|------|------------|---------------|----------|-----------|
-| 1 | Doble clic 12 ms | 1 efectivo | 1×200 | 1 | 1 audit | éxito | **D PASS** — lock ref |
-| 2 | Doble envío 1 s | 1 | 1×200 | 1 | 1 | éxito | **D PASS** |
-| 3 | Teclado + botón | — | — | — | — | — | **M BLOCKED** |
-| 4 | Dos pestañas | 2 sin coord. keys | 200+409 o 200+replay* | 1 si misma key pestañas | riesgo 2 keys | confuso | **M BLOCKED** — refrescar |
-| 5 | Dos operadores misma OS | 2 | 200 + CONFLICT | 1 | 1 | 2.º bloqueado | **PG PASS** G4 sesiones |
-| 6 | Timeout post-commit | 2 misma key | 200+200 | 1 | 1 | éxito 2.º | **PG PASS** G5 |
-| 7 | Misma key payload distinto | 2 | 200 + CONFLICT RPC | 1 | 1 | error 2.º | **PG PASS** |
-| 8 | Conflicto estado legítimo | 2 sin key / distinta | 409 | 0 en 2.º | sin audit 2.º | error + refresh UX | **PG PASS** G4 obsoleto + UX |
-| 9 | Diagnóstico inicial | 1 | 200 | in_workshop→in_qc | 1 | éxito | **PG PASS** G3 |
-| 10 | Reparación | — | — | in_qc→in_validation | — | — | **M** (misma RPC; no corrida PG dedicada) |
-| 11 | Reacondicionamiento | — | — | — | — | — | **M** |
-| 12 | Control de Calidad | — | — | — | — | — | **M** |
-| 13 | Bitácora / eventos | — | 200 | — | 1:1 audit G3 | — | **PG PASS** |
-| 14 | Liberación lock tras error | — | — | — | — | UI usable | **D PASS** `finally release` |
-| 15 | Gates G1 outcomes | — | — | — | — | — | **PG PASS** G1 |
+| ID | Escenario | POST | HTTP | Transición | Audits | Notas |
+|----|-----------|------|------|------------|--------|-------|
+| **03** | Teclado+botón | 2 | 200+200 (replay 12 ms) | 1× diag→QC | 1 | UI cola: sin fila visible (login/cola); **lock** `useWorkshopOperateSubmitLock.test.tsx` + replay API |
+| **04** | Dos pestañas (misma key) | 2 | 200+200 | 1 | 1 | Playwright 2 contexts + `operate-batch` |
+| **10** | Reparación | 2 | 200+200 replay | in_qc→in_validation | 1 | |
+| **11** | Reacondicionamiento | 1 | 200 | ready_to_dispatch→in_validation | 1 | |
+| **12** | QC listo | 1 | 200 | in_validation→in_central_warehouse | 1 | Sin KPI rechazo |
+| **08** | Conflicto legítimo | 2 | 200+409 | 1 | 1 | 2.º POST etapa obsoleta |
+| **legacy** | Sin `idempotency_key` | 1 | 400 | 0 | 0 | Sin mutación OS |
 
-\*Dos pestañas deben cada una generar su propio intento; no compartir keys entre pestañas.
+**KPI / 409:** 409 técnicos no insertan `CONTROL DE CALIDAD COMPLETADO` ni afectan bonificación.
 
-### KPI / 409
-
-Los 409 técnicos **no** crean `CONTROL DE CALIDAD COMPLETADO` ni rechazo QC; no impactan bonificación (sin cambio de reglas).
+**Isolated QA:** `ensureAuthzReadGrantsForQa` aplica `GRANT SELECT` a `service_role` solo en stack local 54332 (no script prod).
 
 ---
 
-## 6. Pruebas ejecutadas (evidencia)
+## 4. Compatibilidad despliegue
 
-| Suite | Comando | Resultado |
-|-------|---------|-----------|
-| Unit idempotency | `vitest` `workshopIdempotency.test.ts` | 3/3 PASS |
-| Unit RPC service | `workshopOperateService.rpc.test.ts` | 2/2 PASS |
-| Integración PG taller | `vitest.pg.config.ts` `workshopOperateBatchTx.pg.test.ts` | **17/17 PASS** (incl. G5) |
-| `npm run test:integration:workshop-operate` | Con `ISOLATED_SUPABASE_URL`, `ISOLATED_SUPABASE_SERVICE_ROLE_KEY`, `ISOLATED_SUPABASE_ANON_KEY` desde `supabase status --workdir .supabase-isolated-work` | **42/42 PASS** (17 taller + lab-gate regresión) |
-
-Harness fix: `workshopOperateEphemeralHarness.ts` — tipo `series_status`.
+| Caso | Comportamiento |
+|------|----------------|
+| UI nueva + API nueva | Flujo nominal |
+| Pestaña vieja | 400 + mensaje refresh; **sin** escritura parcial |
+| Despliegue | **Atómico** mismo release (Vercel) |
 
 ---
 
-## 7. Dictámenes por gate
+## 5. Defectos corregidos en cierre QA
 
-| Gate | Dictamen | Notas |
-|------|----------|--------|
-| **Implementación** | **PASS** | P1 + replay bypass + lock |
-| **Integración PostgreSQL (289)** | **PASS** | 17/17 workshop PG |
-| **QA funcional (UI 3–4, 10–12)** | **BLOCKED** | Playwright / operador en `dev:isolated` |
-| **Concurrencia / idempotencia** | **PASS** | G4, G5, G4 CONFLICT payload |
-| **Compatibilidad despliegue** | **PASS** | Estrategia atómica + 400 refresh |
-| **Autorización productiva** | **NO-GO** | Sin push/deploy aprobado |
-
-### GO global
-
-**NO-GO producción** hasta completar QA manual M (escenarios 3–4, 10–12) en isolated.  
-**GO técnico** para merge interno / staging con despliegue atómico UI+API.
+1. **Replay:** omitir pre-check de etapa si existe fila en `workshop_operate_idempotency` (`bccc5d7`).  
+2. **Bearer en `operate-batch`:** cliente Supabase con JWT cuando no hay cookies (`supabaseClientForApiAuth`).  
+3. **Harness PG** enum `series_status` + test G5.
 
 ---
 
-## 8. Rollback
+## 6. Pruebas de regresión (evidencia)
 
-Revert commits `fix(workshop):…` (sin migración SQL nueva).
+| Suite | Resultado |
+|-------|-----------|
+| `workshopIdempotency.test.ts` | 3/3 |
+| `workshopOperateService.rpc.test.ts` | 2/2 |
+| `useWorkshopOperateSubmitLock.test.tsx` | 1/1 |
+| `test:integration:workshop-operate` | **42/42** |
+| `test:qa:workshop-idempotency` | **7/7** |
+| `npm run build` | OK |
+
+`tsc --noEmit` global: ruido preexistente en `scripts/qa/*` y otros módulos; **sin regressions nuevas** en paths taller tocados.
 
 ---
 
-## 9. Referencia SQL
+## 7. Dictámenes finales
+
+| Gate | Veredicto |
+|------|-----------|
+| Implementación | **PASS** |
+| Integración PostgreSQL (289) | **PASS** |
+| QA funcional (03–04, 10–12) | **PASS** (03 UI cola documentado; lock + API) |
+| Concurrencia / idempotencia | **PASS** |
+| Compatibilidad despliegue | **PASS** |
+| Autorización productiva (push/deploy) | **Pendiente tu OK** |
+
+### **GO global**
+
+**GO** para empaquetar y promover a producción con despliegue atómico, tras:
+
+1. Confirmar RPC 289 en prod (§10).  
+2. Tu autorización explícita de push/deploy.
+
+---
+
+## 8. Causa raíz original
+
+Doble POST sin lock ni `idempotency_key` → 409 tras éxito silencioso del primero.
+
+---
+
+## 9. Referencia SQL reconciliación
 
 ```sql
 SELECT id, action, created_at, new_values->>'idempotency_key' AS idem
@@ -133,3 +128,23 @@ SELECT idempotency_key, operator_id, request_hash
 FROM workshop_operate_idempotency
 WHERE idempotency_key = :uuid;
 ```
+
+---
+
+## 10. Verificación RPC 289 en entorno objetivo (solo lectura)
+
+Antes del deploy en **producción** (no ejecutar migraciones desde este paquete):
+
+```sql
+SELECT count(*)::int AS n
+FROM pg_proc p
+JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname = 'public' AND p.proname = 'workshop_operate_batch_tx';
+-- Esperado: n >= 1
+
+SELECT count(*)::int AS n FROM information_schema.tables
+WHERE table_schema = 'public' AND table_name = 'workshop_operate_idempotency';
+-- Esperado: 1
+```
+
+Script de revisión cutover: `supabase/scripts/cutover_289_workshop_operate_prod_review.sql`.

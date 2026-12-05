@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { requireApiUser } from '@/shared/infrastructure/http/requireApiUser';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { appConfig } from '@/lib/app-config';
+import { requireApiUser, type ApiAuthResult } from '@/shared/infrastructure/http/requireApiUser';
 import { withErrorHandler } from '@/shared/infrastructure/http/apiHandler';
 import { ROLES_TALLER } from '@/shared/authz/roleGuard';
 import { BATCH_LIMITS } from '@/shared/constants/batchLimits';
@@ -11,6 +13,14 @@ import { estimateJsonBytes, logEgress } from '@/shared/infrastructure/http/egres
 import { getCorrelationIdFromHeaders } from '@/shared/infrastructure/http/correlationId';
 import { userCanAccessWorkshopTab } from '@/shared/authz/requireWorkshopTabAccess';
 import { workshopTabForActionName } from '@/shared/authz/workshopTabPermissions';
+
+function supabaseClientForApiAuth(auth: ApiAuthResult): SupabaseClient {
+  if (auth.supabase) return auth.supabase;
+  return createClient(appConfig.supabase.url, appConfig.supabase.anonKey, {
+    global: { headers: { Authorization: `Bearer ${auth.token}` } },
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+}
 
 const OperateBody = z.object({
   series_ids: z.array(z.string().uuid()).min(1),
@@ -29,11 +39,8 @@ export const POST = withErrorHandler(
 
     const auth = await requireApiUser(req);
     if (auth instanceof NextResponse) return auth;
-    const { user, supabase } = auth;
-
-    if (!supabase) {
-      return NextResponse.json({ error: 'SERVER_CLIENT_REQUIRED' }, { status: 500 });
-    }
+    const { user } = auth;
+    const supabase = supabaseClientForApiAuth(auth);
 
     const raw = await req.json().catch(() => null);
     const parsed = OperateBody.safeParse(raw);

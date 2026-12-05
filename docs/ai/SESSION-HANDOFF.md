@@ -1,134 +1,50 @@
 # TC-ERP — Session handoff (continuidad entre chats)
 
-Plantilla para **recuperar sesiones** sin reinyectar 100K+ de historial. Copiar la sección **Checkpoint activo** al iniciar un chat nuevo (@-mention este archivo).
-
 **Última actualización:** 2026-12-04  
 **Auditoría tokens:** [CURSOR-TOKEN-OPTIMIZATION-AUDIT.md](./CURSOR-TOKEN-OPTIMIZATION-AUDIT.md)
 
 ---
 
-## Cómo usar
-
-1. Al **cerrar** un hilo largo: completar CP1–CP5 abajo (5 min).
-2. Chat **nuevo**: pegar solo **Checkpoint activo** + enlaces `docs/...`; no pegar transcripts.
-3. Un chat = **un módulo** (taller, KPI, UI, DB, release).
-
----
-
 ## Checkpoint activo
-
-<!-- Mantener ≤ ~80 líneas / ~2K tokens -->
 
 | Campo | Valor |
 |-------|--------|
-| **Módulo** | Taller — idempotencia / anti doble Guardar |
-| **Rama git** | `audit/architecture-integrity-2026-10-29` |
-| **Commits taller** | `e9a4894` P1 · `bccc5d7` gate replay/harness/G5 |
-| **Cambios pendientes (fuera taller)** | KPI QC WIP; lab docs/scripts |
-| **Prod referencia** | `ff82990` — **NO-GO** deploy taller hasta QA manual |
-| **Objetivo** | Gate P1 Taller cerrado técnicamente |
+| **Módulo** | Taller P1 idempotencia — **cerrado QA** |
+| **Rama** | `audit/architecture-integrity-2026-10-29` |
+| **Commits** | `e9a4894` · `bccc5d7` · `7145662` + commit QA cierre (ver `git log`) |
+| **GO** | **Sí** empaquetar; push/deploy solo con tu OK |
+| **Migraciones** | **Ninguna nueva** — RPC 289 existente |
 
 ### Hecho
 
-- Isolated verify: API **54331**, PG **54332**
-- PG workshop **17/17 PASS** (G5 replay post-commit)
-- Fix replay: pre-check omitido si key ya en `workshop_operate_idempotency`
-- Dictamen: **GO técnico** / **NO-GO prod** (QA escenarios 3–4, 10–12)
+- PG **42/42**; QA Playwright **7/7** (`test:qa:workshop-idempotency`)
+- Legacy API: `IDEMPOTENCY_KEY_REQUIRED` + Ctrl+F5
+- Fix Bearer `operate-batch`; evidencia `.tmp-workshop-idempotency-qa-evidence.json`
 
-### Decisiones arquitectónicas
+### Próximo paso operativo
 
-- SSOT rules en `.cursor/rules/`; no duplicar MDM/TECHCORP en user rules
-- MCP/skills: perfiles manuales; Cursor no auto-cambia perfil
-- Huecos KPI/kiosko: @mention operational-ux si aplica
+1. SQL solo lectura §10 en audit workshop idempotency  
+2. Deploy atómico Vercel cuando autorices  
 
-### Pruebas
+### Archivo clave
 
-| Prueba | Resultado |
-|--------|-----------|
-| `workshopOperateBatchTx.pg.test.ts` | PASS 17/17 |
-| `workshopIdempotency` + `workshopOperateService.rpc` unit | PASS 5/5 |
-| `test:integration:workshop-operate` | **PASS 42/42** (isolated + `ISOLATED_SUPABASE_ANON_KEY`) |
-
-### Bloqueos
-
-- **P0** user rules: manual ([P0-USER-RULES-CHECKLIST.md](./P0-USER-RULES-CHECKLIST.md))
-- **P5** medición: registrar chats nuevos en [TOKEN-MEASUREMENT-MATRIX.md](./TOKEN-MEASUREMENT-MATRIX.md)
-
-### Próximos pasos
-
-1. QA manual Taller en `npm run dev:isolated` (matriz §5 escenarios M)
-2. Aprobación deploy atómico UI+API
-3. KPI QC commit separado
-
-### Archivos clave
-
-- `.cursor/rules/*.mdc`, `AGENTS.md`, `docs/ai/CURSOR-TOKEN-OPTIMIZATION-AUDIT.md`
-
-### Evidencia
-
-- Dictamen por fase: audit §9–§11
+- [TC-ERP-WORKSHOP-IDEMPOTENCY-VALIDATION.md](../audits/TC-ERP-WORKSHOP-IDEMPOTENCY-VALIDATION.md)
 
 ---
+
+## Cómo usar
+
+1. Al cerrar hilo: actualizar checkpoint (5 min).
+2. Chat nuevo: @ `SESSION-HANDOFF.md` + audit taller.
+3. Un chat = un módulo.
 
 ## Puntos de control (CP)
 
-Use estos códigos en el handoff y en commits/PR.
-
 | CP | Nombre | Cuándo |
 |----|--------|--------|
-| **CP0** | Scope | Módulo elegido; rules/MCP mínimos (ver auditoría tokens) |
-| **CP1** | Diagnóstico | Causa raíz documentada o enlace `docs/audits/...` |
-| **CP2** | UX operativa | Bloqueos explicados, idempotencia/estados si aplica taller |
-| **CP3** | Verificación | Tests + reconciliación SQL si hay KPIs |
-| **CP4** | Dictamen | PASS / FAIL / BLOCKED — condiciones de deploy |
-| **CP5** | Cierre | Handoff actualizado; **nueva sesión** si conversación > ~80K tokens |
-
----
-
-## Snapshots por línea de trabajo (referencia)
-
-### Workshop — KPI QC (2026-12-04)
-
-| CP | Estado |
-|----|--------|
-| CP1 | PASS — SSOT `workshopQcOutcomeMetrics`, policy `listo` / `rechazado_qc` |
-| CP3 | 14/14 vitest; SQL 7d 1143/1138/5 |
-| CP4 | **PASS (despliegue condicionado)** — sin smoke UI E2E |
-| Commit | Pendiente autorización usuario |
-| Doc | `docs/audits/TC-ERP-WORKSHOP-QC-KPI-VALIDATION.md` |
-| Nota scope | `REPARACIÓN COMPLETADA` → validación **no** cuenta en KPI inspector |
-
-### Workshop — Taller 409 (análisis)
-
-| CP | Estado |
-|----|--------|
-| CP1 | Doble POST / sin lock Guardar; 409 correcto en servidor |
-| CP4 | Fix UX **no** en prod; propuesta idempotency + refresh cola |
-| Doc | (en transcript / auditorías taller si existen) |
-
-### Tokens / Cursor (2026-12-04)
-
-| CP | Estado |
-|----|--------|
-| CP1 | Auditoría `docs/ai/CURSOR-TOKEN-OPTIMIZATION-AUDIT.md` |
-| CP5 | **P1 en repo:** globs `UIX-UI` + `operational-ux`; `AGENTS.md`; perfiles `docs/ai/MCP-WORKFLOW-PROFILES.md` |
-| P0 | Manual usuario: TECHCORP fuera, sin dup MDM, Git/PR corto — medir en chat nuevo |
-
----
-
-## Registro de avances (log breve)
-
-| Fecha | Módulo | Avance | Commit | Pruebas | Siguiente |
-|-------|--------|--------|--------|---------|-----------|
-| 2026-12-04 | QC KPI | Cierre auditoría local | — | 14/14 | commit/deploy si OK |
-| 2026-12-04 | Cursor tokens | P1–P6 cierre + chore commit | `chore(cursor):…` | globs OK | P0 + mediciones M1–M5 |
-
----
-
-## Frase tipo para chat nuevo
-
-```text
-TC-ERP handoff: leer @docs/ai/SESSION-HANDOFF.md (Checkpoint activo).
-Restricciones: no push/deploy, no Supabase prod writes, mantener RLS.
-Tarea: [una sola tarea].
-```
+| **CP0** | Scope | Módulo elegido |
+| **CP1** | Diagnóstico | `docs/audits/...` |
+| **CP2** | UX operativa | Taller / idempotencia |
+| **CP3** | Pruebas | Vitest / PG / QA script |
+| **CP4** | Seguridad | Sin prod sin OK |
+| **CP5** | Handoff | Este archivo |

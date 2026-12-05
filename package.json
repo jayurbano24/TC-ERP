@@ -15,6 +15,7 @@
     "test:integration:prediagnostico": "vitest run src/scripts/export-prediagnostico-all.test.ts --testTimeout=180000",
     "test:integration:recepcion": "vitest run src/modules/recepcion/server/*.integration.test.ts --testTimeout=180000",
     "test:integration:workshop-operate": "vitest run --config vitest.pg.config.ts --testTimeout=180000",
+    "test:qa:workshop-idempotency": "npx --yes tsx scripts/qa/workshop-idempotency-qa-close.mts",
     "test:integration:lab-gate-policy": "vitest run --config vitest.pg.config.ts src/modules/lab-certification/infrastructure/labGatePolicy294.pg.test.ts src/modules/lab-certification/infrastructure/labGatePolicyPersistence.pg.test.ts src/modules/lab-certification/infrastructure/labGatePolicyConcurrency.pg.test.ts src/modules/lab-certification/infrastructure/labGatePolicyRls295.pg.test.ts src/modules/lab-certification/infrastructure/labGatePolicyLoad.pg.test.ts --testTimeout=180000",
     "test:integration:lab-gate-diagnostic-operate": "vitest run --config vitest.pg.config.ts src/modules/lab-certification/infrastructure/labGateDiagnosticOperate.pg.test.ts src/modules/lab-certification/infrastructure/labGateTsSqlParity.pg.test.ts --testTimeout=180000",
     "export:prediagnostico": "npx --yes tsx scripts/export-prediagnostico.ts",

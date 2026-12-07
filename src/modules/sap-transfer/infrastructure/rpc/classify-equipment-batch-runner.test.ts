@@ -276,6 +276,7 @@ describe('runClassifyEquipmentBatchChunked', () => {
     const serviceOrdersSelect = vi.fn(() => ({
       eq: vi.fn(() => ({
         eq: vi.fn(() => ({
+          in: vi.fn(async () => ({ data: [], error: null })),
           eq: vi.fn(() => ({
             limit: vi.fn(() => ({
               maybeSingle: vi.fn(async () => ({ data: null, error: null })),
@@ -363,6 +364,7 @@ describe('runClassifyEquipmentBatchChunked', () => {
     const serviceOrdersSelect2 = vi.fn(() => ({
       eq: vi.fn(() => ({
         eq: vi.fn(() => ({
+          in: vi.fn(async () => ({ data: [], error: null })),
           eq: vi.fn(() => ({
             limit: vi.fn(() => ({
               maybeSingle: vi.fn(async () => ({ data: null, error: null })),

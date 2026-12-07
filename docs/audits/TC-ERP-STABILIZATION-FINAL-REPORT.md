@@ -3,7 +3,7 @@
 **Fecha cierre operativo:** 2026-12-06 (GT) / 2026-12-07T02:06Z  
 **Producción Supabase:** `gpvocfptmsskgfpacadl`  
 **Producción Web (Vercel):** `tc-erp` → `https://tc-erp.vercel.app`  
-**Git `main` productivo:** `ce55796` (AUTH-01) · base CAC merge `36f45c6` · RC1/CAC tip `30de60f`  
+**Git `main` productivo:** `ce557962b1b2546c7ea0bd8a27bc23876ae25520` (AUTH-01) · CAC merge `36f45c6` · RC1 tip `30de60f`  
 **Alcance excluido (confirmado):** D1/KPI catalog, RC2, Security Hardening `871bb95`, rotación `CRON_SECRET`, DDL adicional en prod.
 
 ---

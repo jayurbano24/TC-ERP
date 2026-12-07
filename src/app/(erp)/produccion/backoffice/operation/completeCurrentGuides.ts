@@ -364,6 +364,11 @@ export async function runCompleteCurrentGuides(ctx: CompleteGuidesContext) {
           });
 
           if (persistResult.aborted) {
+            if (persistResult.operationalState === 'RECONCILING') {
+              notify.info('Reconciliando clasificación…', {
+                description: 'Puede volver a pulsar Finalizar en unos segundos; no cierre la guía.',
+              });
+            }
             ctx.setIsSubmitting(false);
             ctx.isSubmittingRef.current = false;
             return;
@@ -391,6 +396,15 @@ export async function runCompleteCurrentGuides(ctx: CompleteGuidesContext) {
           }
 
           if (expectedUnits > 0 && osCreatedCount < expectedUnits) {
+            if (persistResult.operationalState === 'RECONCILING') {
+              notify.warning('Respuesta incompleta del servidor', {
+                description: `Se confirmaron ${osCreatedCount} de ${expectedUnits} equipos. Pulse Finalizar de nuevo para continuar solo con pendientes.`,
+                duration: 0,
+              });
+              ctx.setIsSubmitting(false);
+              ctx.isSubmittingRef.current = false;
+              return;
+            }
             classifyToast(
               `Guardados: ${osCreatedCount} de ${expectedUnits}. La guía NO quedó clasificada.`,
             );

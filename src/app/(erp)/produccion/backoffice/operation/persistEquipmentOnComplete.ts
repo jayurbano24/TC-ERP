@@ -4,6 +4,13 @@ import { getSupabaseBrowserClient } from '@/lib/supabase/client';
 import { notify } from '@/components/ui/messaging/messageStore';
 import { createServiceOrders } from '@/modules/recepcion/client/receptions';
 import { createOrGetSapTransfer, classifyEquipmentBatch } from '@/modules/sap-transfer/client/sapTransferData';
+import {
+  buildClassifyOperationId,
+  clearClassifyOperationLock,
+  readClassifyOperationLock,
+  writeClassifyOperationLock,
+} from '@/modules/sap-transfer/infrastructure/rpc/classify-operation-id';
+import { CLASSIFY_TIMEOUT_SAFE_MESSAGE } from '@/modules/sap-transfer/infrastructure/rpc/classify-batch-reconcile';
 import { generateClientCorrelationId } from '@/shared/infrastructure/http/correlationId.client';
 import { countReadyEquipmentUnits } from '../historyTrayUtils';
 import type { GuideItem, SapTransferGroup } from '../types';
@@ -20,6 +27,12 @@ export type PersistEquipmentParams = {
   correlationId?: string;
 };
 
+export type PersistEquipmentOperationalState =
+  | 'CONFIRMED'
+  | 'PARTIAL'
+  | 'RECONCILING'
+  | 'REJECTED';
+
 export type PersistEquipmentResult = {
   aborted: boolean;
   osCreatedCount: number;
@@ -28,6 +41,9 @@ export type PersistEquipmentResult = {
   equipmentClassifyDiagnostic?: import('@/modules/sap-transfer/domain/types/equipment-unit.types').ClassifyErrorDiagnostic | null;
   expectedUnits: number;
   correlationId: string;
+  operationId?: string;
+  operationalState?: PersistEquipmentOperationalState;
+  tuningLabel?: string;
 };
 
 export async function persistEquipmentOnComplete(params: PersistEquipmentParams): Promise<PersistEquipmentResult> {
@@ -150,13 +166,46 @@ export async function persistEquipmentOnComplete(params: PersistEquipmentParams)
         continue;
       }
 
-      const batchRes = await classifyEquipmentBatch({
-        receptionId: activeReceptionId,
-        sapTransferId: sapRes.data!.id,
-        units: unitsForOS,
-        registeredBy,
-        correlationId,
-      });
+      const operationId = buildClassifyOperationId(
+        activeReceptionId,
+        sapRes.data!.id,
+        unitsForOS.map((u) => u.main_serial),
+      );
+      const lock = readClassifyOperationLock(operationId);
+      if (lock === 'CONFIRMED') {
+        osCreatedCount += unitsForOS.length;
+        continue;
+      }
+      if (lock === 'PROCESSING') {
+        notify.warning('Clasificación en curso', {
+          description: 'Espere a que termine la operación actual o pulse Finalizar de nuevo para reconciliar.',
+        });
+        return {
+          aborted: true,
+          osCreatedCount,
+          equipmentPersistError: null,
+          expectedUnits,
+          correlationId,
+          operationId,
+          operationalState: 'RECONCILING',
+        };
+      }
+
+      writeClassifyOperationLock(operationId, 'PROCESSING');
+
+      let batchRes: Awaited<ReturnType<typeof classifyEquipmentBatch>>;
+      try {
+        batchRes = await classifyEquipmentBatch({
+          receptionId: activeReceptionId,
+          sapTransferId: sapRes.data!.id,
+          units: unitsForOS,
+          registeredBy,
+          correlationId,
+          operationId,
+        });
+      } finally {
+        clearClassifyOperationLock(operationId);
+      }
 
       if (batchRes.data?.length) {
         osCreatedCount += batchRes.data.length;
@@ -166,6 +215,12 @@ export async function persistEquipmentOnComplete(params: PersistEquipmentParams)
         equipmentPersistError = batchRes.error;
         equipmentClassifyTitle = batchRes.errorTitle ?? null;
         equipmentClassifyDiagnostic = batchRes.diagnostic ?? null;
+      }
+
+      if (!batchRes.error && (batchRes.data?.length ?? 0) >= unitsForOS.length) {
+        writeClassifyOperationLock(operationId, 'CONFIRMED');
+      } else if (batchRes.error === CLASSIFY_TIMEOUT_SAFE_MESSAGE && (batchRes.data?.length ?? 0) > 0) {
+        writeClassifyOperationLock(operationId, 'CONFIRMED');
       }
     } else {
       const legacyRes = await createServiceOrders(activeReceptionId, unitsForOS, updatedGuideId);
@@ -177,6 +232,15 @@ export async function persistEquipmentOnComplete(params: PersistEquipmentParams)
     }
   }
 
+  const operationalState: PersistEquipmentOperationalState =
+    equipmentPersistError === CLASSIFY_TIMEOUT_SAFE_MESSAGE && osCreatedCount > 0
+      ? 'RECONCILING'
+      : equipmentPersistError
+        ? osCreatedCount > 0
+          ? 'PARTIAL'
+          : 'REJECTED'
+        : 'CONFIRMED';
+
   return {
     aborted: false,
     osCreatedCount,
@@ -185,5 +249,6 @@ export async function persistEquipmentOnComplete(params: PersistEquipmentParams)
     equipmentClassifyDiagnostic,
     expectedUnits,
     correlationId,
+    operationalState,
   };
 }

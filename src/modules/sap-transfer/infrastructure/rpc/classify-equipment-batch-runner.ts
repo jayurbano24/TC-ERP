@@ -2,10 +2,17 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { humanizeClassifyEquipmentError } from '../../client/humanizeClassifyError';
 import type {
   ClassifyBatchParams,
+  ClassifyBatchProgress,
   ClassifyBatchResult,
+  ClassifyUnitOperationalState,
   ClassifyUnitSkipError,
 } from '../../domain/types/equipment-unit.types';
 import { chunkClassifyUnits } from './classify-equipment-batch-chunk';
+import {
+  classifyChunkCorrelationId,
+  resolveClassifyBatchTuning,
+} from './classify-equipment-batch-config';
+import { partitionUnitsByPersistence } from './classify-batch-prefilter';
 import {
   CLASSIFY_TIMEOUT_SAFE_MESSAGE,
   findReconciledOpenServiceOrder,
@@ -13,10 +20,11 @@ import {
   isClassifyLockTimeout,
   isClassifyRpcTimeout,
   reconciledClassifyResult,
+  reconciledClassifyResultMany,
 } from './classify-batch-reconcile';
 import { formatSkippedClassifyError, mergeClassifyBatchResults } from './classify-equipment-batch-merge';
 
-const CLASSIFY_MAX_CONCURRENCY = 3;
+export const CLASSIFY_MAX_CONCURRENCY = 2;
 
 export async function mapClassifyRpcPayload(
   params: ClassifyBatchParams,
@@ -56,9 +64,6 @@ export async function mapClassifyRpcPayload(
       unitsProcessed === 0 &&
       skippedErrors.length > 0 &&
       skippedErrors.length === params.units.length);
-
-  // Eventos de dominio cac.* se emiten en classify_equipment_batch_tx (migración 303+).
-  // Next conserva solo reconciliación de payload; no duplica emit_domain_event post-commit.
 
   let partialError: string | undefined;
   let errorTitle: string | undefined;
@@ -129,7 +134,36 @@ export async function classifyEquipmentBatchOnce(
   return mapClassifyRpcPayload(params, data, correlationId);
 }
 
-async function classifyUnitWithReconcile(
+async function reconcileChunkAfterTimeout(
+  supabase: SupabaseClient,
+  params: ClassifyBatchParams,
+): Promise<ClassifyBatchResult> {
+  const reconciledRows = (
+    await Promise.all(
+      params.units.map((u) =>
+        findReconciledOpenServiceOrder(supabase, {
+          receptionId: params.receptionId,
+          sapTransferId: params.sapTransferId,
+          mainSerial: u.main_serial,
+          allSeries: u.all_series,
+        }),
+      ),
+    )
+  ).filter((row): row is NonNullable<typeof row> => row !== null);
+
+  if (reconciledRows.length === params.units.length) {
+    return reconciledClassifyResultMany(reconciledRows);
+  }
+
+  return {
+    data: reconciledRows.length > 0 ? reconciledRows : undefined,
+    unitsProcessed: reconciledRows.length,
+    unitsSkipped: params.units.length - reconciledRows.length,
+    error: CLASSIFY_TIMEOUT_SAFE_MESSAGE,
+  };
+}
+
+async function classifyChunkWithReconcile(
   supabase: SupabaseClient,
   params: ClassifyBatchParams,
 ): Promise<ClassifyBatchResult> {
@@ -148,44 +182,50 @@ async function classifyUnitWithReconcile(
   }
 
   if (isClassifyRpcTimeout(last.error ?? '', last.rpcCode)) {
-    const reconciled = await findReconciledOpenServiceOrder(supabase, {
-      receptionId: params.receptionId,
-      sapTransferId: params.sapTransferId,
-      mainSerial,
-    });
-    if (reconciled) {
-      return reconciledClassifyResult(reconciled);
+    if (params.units.length === 1) {
+      const reconciled = await findReconciledOpenServiceOrder(supabase, {
+        receptionId: params.receptionId,
+        sapTransferId: params.sapTransferId,
+        mainSerial,
+        allSeries: params.units[0]?.all_series,
+      });
+      if (reconciled) {
+        return reconciledClassifyResult(reconciled);
+      }
+      return { error: CLASSIFY_TIMEOUT_SAFE_MESSAGE, rpcCode: last.rpcCode };
     }
-    return { error: CLASSIFY_TIMEOUT_SAFE_MESSAGE, rpcCode: last.rpcCode };
+    return { ...(await reconcileChunkAfterTimeout(supabase, params)), rpcCode: last.rpcCode };
   }
 
   if (last.isTechnicalError) {
     return last;
   }
 
-  const identityHint =
-    last.skippedErrors?.find(
-      (skip) =>
-        isClassifyIdentityMismatch(String(skip.error || '')) ||
-        /EQUIPMENT_IDENTITY_MISMATCH|ACTIVE_OS_CONTEXT_MISMATCH/i.test(String(skip.code || '')),
-    )?.error ?? last.error ?? '';
+  if (params.units.length === 1) {
+    const identityHint =
+      last.skippedErrors?.find(
+        (skip) =>
+          isClassifyIdentityMismatch(String(skip.error || '')) ||
+          /EQUIPMENT_IDENTITY_MISMATCH|ACTIVE_OS_CONTEXT_MISMATCH/i.test(String(skip.code || '')),
+      )?.error ?? last.error ?? '';
 
-  if (isClassifyIdentityMismatch(identityHint)) {
-    const reconciled = await findReconciledOpenServiceOrder(supabase, {
-      receptionId: params.receptionId,
-      sapTransferId: params.sapTransferId,
-      mainSerial,
-      allSeries: params.units[0]?.all_series,
-    });
-    if (reconciled) {
-      return reconciledClassifyResult(reconciled);
+    if (isClassifyIdentityMismatch(identityHint)) {
+      const reconciled = await findReconciledOpenServiceOrder(supabase, {
+        receptionId: params.receptionId,
+        sapTransferId: params.sapTransferId,
+        mainSerial,
+        allSeries: params.units[0]?.all_series,
+      });
+      if (reconciled) {
+        return reconciledClassifyResult(reconciled);
+      }
     }
   }
 
   return last;
 }
 
-/** Ejecuta classify en sub-lotes (1 equipo) — usable en servidor o cliente. */
+/** Config C: chunks certificados + concurrencia 2, con pre-filtro idempotente y reconciliación por chunk. */
 export async function runClassifyEquipmentBatchChunked(
   supabase: SupabaseClient,
   params: ClassifyBatchParams,
@@ -194,29 +234,118 @@ export async function runClassifyEquipmentBatchChunked(
     return { error: 'No hay equipos para clasificar.' };
   }
 
-  const chunks = chunkClassifyUnits(params.units);
+  const operationId = params.operationId ?? params.correlationId ?? params.receptionId;
+  const tuning = resolveClassifyBatchTuning(params.units, params.tuning);
+  const partition = await partitionUnitsByPersistence(supabase, params, params.units);
+
+  const emitProgress = (state: ClassifyUnitOperationalState, extra?: Partial<ClassifyBatchProgress>) => {
+    params.onProgress?.({
+      operationId,
+      totalUnits: params.units.length,
+      confirmedUnits: partition.confirmed.length,
+      processedUnits: 0,
+      pendingUnits: partition.pending.length,
+      state,
+      tuningLabel: tuning.label,
+      ...extra,
+    });
+  };
+
+  if (!partition.pending.length) {
+    emitProgress('CONFIRMED', {
+      confirmedUnits: params.units.length,
+      processedUnits: params.units.length,
+      pendingUnits: 0,
+    });
+    return {
+      data: partition.confirmed,
+      unitsProcessed: partition.confirmed.length,
+      unitsSkipped: 0,
+      operationId,
+      unitStates: partition.unitStates.map((u) => ({ ...u, state: 'CONFIRMED' as const })),
+      tuningLabel: tuning.label,
+    };
+  }
+
+  const chunks = chunkClassifyUnits(partition.pending, tuning.chunkSize);
   const parts: ClassifyBatchResult[] = [];
+  if (partition.confirmed.length) {
+    parts.push({
+      data: partition.confirmed,
+      unitsProcessed: partition.confirmed.length,
+      unitsSkipped: 0,
+    });
+  }
+
   const baseCorrelation = params.correlationId ?? params.receptionId;
-  const concurrency = chunks.length > CLASSIFY_MAX_CONCURRENCY ? CLASSIFY_MAX_CONCURRENCY : 1;
+  const concurrency =
+    chunks.length > 1 ? Math.min(CLASSIFY_MAX_CONCURRENCY, chunks.length) : 1;
+
+  let processedInRun = partition.confirmed.length;
+  emitProgress('PROCESSING', {
+    totalChunks: chunks.length,
+    currentChunk: 0,
+    processedUnits: processedInRun,
+  });
 
   for (let start = 0; start < chunks.length; start += concurrency) {
     const wave = chunks.slice(start, start + concurrency);
     const waveParts = await Promise.all(
-      wave.map((chunkUnits, offset) =>
-        classifyUnitWithReconcile(supabase, {
+      wave.map((chunkUnits, offset) => {
+        const chunkOrdinal = start + offset + 1;
+        emitProgress('PROCESSING', {
+          currentChunk: chunkOrdinal,
+          totalChunks: chunks.length,
+          processedUnits: processedInRun,
+        });
+        return classifyChunkWithReconcile(supabase, {
           ...params,
           units: chunkUnits,
-          correlationId: `${baseCorrelation}:u${start + offset + 1}`,
-        }),
-      ),
+          correlationId: classifyChunkCorrelationId(baseCorrelation, chunkOrdinal),
+        });
+      }),
     );
 
     parts.push(...waveParts);
+    processedInRun += waveParts.reduce(
+      (sum, part) => sum + Number(part.unitsProcessed ?? part.data?.length ?? 0),
+      0,
+    );
 
     if (waveParts.some((part) => part.error && !part.data?.length)) {
       break;
     }
   }
 
-  return mergeClassifyBatchResults(params, parts);
+  const merged = mergeClassifyBatchResults(
+    { ...params, units: params.units },
+    parts,
+  );
+
+  const hasTimeout = merged.error === CLASSIFY_TIMEOUT_SAFE_MESSAGE;
+  const finalStates = partition.unitStates.map((row) => {
+    const done = merged.data?.some(
+      (order) =>
+        String((order as { main_serial?: string }).main_serial || '').trim().toUpperCase() ===
+        row.main_serial,
+    );
+    if (done) return { main_serial: row.main_serial, state: hasTimeout ? 'RECONCILING' as const : 'CONFIRMED' as const };
+    if (row.state === 'CONFIRMED') return row;
+    if (merged.skippedErrors?.some((e) => e.main_serial?.toUpperCase() === row.main_serial)) {
+      return { main_serial: row.main_serial, state: 'REJECTED' as const };
+    }
+    return { main_serial: row.main_serial, state: 'PENDING' as const };
+  });
+
+  emitProgress(hasTimeout ? 'RECONCILING' : merged.error ? 'REJECTED' : 'CONFIRMED', {
+    processedUnits: Number(merged.unitsProcessed ?? 0),
+    pendingUnits: params.units.length - Number(merged.unitsProcessed ?? 0),
+  });
+
+  return {
+    ...merged,
+    operationId,
+    unitStates: finalStates,
+    tuningLabel: tuning.label,
+  };
 }

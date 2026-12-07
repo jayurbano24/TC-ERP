@@ -136,9 +136,13 @@ export async function findReconciledOpenServiceOrder(
 }
 
 export function reconciledClassifyResult(order: ServiceOrderRow): ClassifyBatchResult {
+  return reconciledClassifyResultMany([order]);
+}
+
+export function reconciledClassifyResultMany(orders: ServiceOrderRow[]): ClassifyBatchResult {
   return {
-    data: [order],
-    unitsProcessed: 1,
+    data: orders,
+    unitsProcessed: orders.length,
     unitsSkipped: 0,
   };
 }

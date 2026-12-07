@@ -6,6 +6,25 @@ export type EquipmentUnitPayload = {
   material?: string;
 };
 
+export type ClassifyUnitOperationalState =
+  | 'PENDING'
+  | 'PROCESSING'
+  | 'CONFIRMED'
+  | 'RECONCILING'
+  | 'REJECTED';
+
+export type ClassifyBatchProgress = {
+  operationId: string;
+  totalUnits: number;
+  confirmedUnits: number;
+  processedUnits: number;
+  pendingUnits: number;
+  currentChunk?: number;
+  totalChunks?: number;
+  state: ClassifyUnitOperationalState;
+  tuningLabel?: string;
+};
+
 export type ClassifyBatchParams = {
   receptionId: string;
   sapTransferId: string;
@@ -13,6 +32,10 @@ export type ClassifyBatchParams = {
   registeredBy: string;
   /** Trazabilidad end-to-end del lote (Fase 2.5). */
   correlationId?: string;
+  /** Idempotencia de operación (doble submit / reintento). */
+  operationId?: string;
+  onProgress?: (progress: ClassifyBatchProgress) => void;
+  tuning?: { chunkSize?: number; maxConcurrency?: number };
 };
 
 export type BlockReturnFormData = {
@@ -71,6 +94,9 @@ export type ClassifyBatchResult = {
   rejectedAll?: boolean;
   /** true cuando el fallo corresponde a un error técnico (numeración/concurrencia/integridad), no atribuible al CAC. */
   isTechnicalError?: boolean;
+  operationId?: string;
+  unitStates?: Array<{ main_serial: string; state: ClassifyUnitOperationalState }>;
+  tuningLabel?: string;
 };
 
 export type BlockReturnResult = {

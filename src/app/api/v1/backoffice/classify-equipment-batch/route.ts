@@ -30,9 +30,10 @@ const UnitSchema = z.object({
 const BodySchema = z.object({
   receptionId: z.string().uuid(),
   sapTransferId: z.string().uuid(),
-  units: z.array(UnitSchema).min(1).max(50),
+  units: z.array(UnitSchema).min(1).max(100),
   registeredBy: z.string().min(1),
   correlationId: z.string().optional(),
+  operationId: z.string().min(8).max(128).optional(),
 });
 
 export const POST = withErrorHandler(

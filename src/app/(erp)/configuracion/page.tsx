@@ -1070,6 +1070,16 @@ export default function ConfiguracionPage() {
           </button>
           
           <div className="pt-4 mt-4 border-t border-slate-100">
+            <p className="mb-2 px-6 text-[9px] font-black tracking-widest text-neutral-800 uppercase">Políticas operativas</p>
+            <a
+              href="/configuracion/politicas-operativas/certificacion-laboratorio"
+              className="w-full flex items-center gap-3 px-6 py-4 rounded-2xl font-black uppercase tracking-widest text-[10px] transition-all text-black hover:bg-neutral-100"
+            >
+              <Activity size={14} /> Certificación TC-LAB
+            </a>
+          </div>
+
+          <div className="pt-4 mt-4 border-t border-slate-100">
             <p className="mb-2 px-6 text-[9px] font-black tracking-widest text-neutral-800 uppercase">Bodega de Partes</p>
             <button 
               type="button"

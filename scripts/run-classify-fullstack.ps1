@@ -21,11 +21,12 @@ $env:ISOLATED_SUPABASE_JWT_SECRET = $status.JWT_SECRET
 
 Push-Location $root
 $env:CLASSIFY_TEST_ORDER = 'http-first'
-npx vitest run --maxWorkers 1 `
+npx vitest run --config vitest.classify-integration.config.ts --maxWorkers 1 `
   src/modules/recepcion/server/classifyEquipmentHttpAuth.integration.test.ts `
   src/modules/recepcion/server/codeSequenceBootstrap.integration.test.ts `
+  src/modules/recepcion/server/classifyEquipmentRepairPath.integration.test.ts
+npx vitest run --maxWorkers 1 `
   src/modules/recepcion/server/classifyEquipmentSharedSerial.integration.test.ts `
-  src/modules/recepcion/server/classifyEquipmentRepairPath.integration.test.ts `
   src/modules/sap-transfer/infrastructure/rpc/classify-equipment-batch.rpc.adapter.test.ts
 $code = $LASTEXITCODE
 Remove-Item Env:ISOLATED_SUPABASE_SERVICE_ROLE_KEY -ErrorAction SilentlyContinue

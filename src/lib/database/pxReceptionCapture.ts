@@ -1515,6 +1515,23 @@ export async function finalizePxReceptionPrepStep(input: {
   | { success: true; data: PxFinalizePrepStepData }
   | { success: false; error: string }
 > {
+  const supabase = getSupabaseServerClient();
+  if (supabase) {
+    const { loadPxReceptionPrediagReadiness } = await import(
+      '@/modules/recepcion/server/pxEquipmentPrediagnosticoService'
+    );
+    const { formatPxPrediagFinalizeBlock } = await import(
+      '@/modules/backoffice/prediagnostico/warehousePrediagGate'
+    );
+    const readiness = await loadPxReceptionPrediagReadiness(supabase, input.receptionId);
+    if (!readiness.ok || readiness.missingCount > 0) {
+      return {
+        success: false,
+        error: formatPxPrediagFinalizeBlock(readiness.missingCount, readiness.sampleSerials),
+      };
+    }
+  }
+
   const { data, error } = await callPxFinalizeRpc('finalize_px_reception_prep_one_box_tx', [
     input.receptionId,
     input.expectedVersion,

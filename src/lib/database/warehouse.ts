@@ -2,9 +2,12 @@ import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { v5 as uuidv5 } from "uuid";
 import { BATCH_LIMITS } from "@/shared/constants/batchLimits";
-import { isWarehouseTransferApiEnabled } from "@/shared/feature-flags/clientFlags";
 import { transferBoxesToWorkshopViaApi } from "@/lib/api/warehouseTransfer";
 import { formatWarrantyProfileRequiredError } from "@/modules/warranty/domain/warrantyPolicy";
+import {
+  formatCacWarehousePrediagError,
+  isOperatorPrediagnosticoComplete,
+} from '@/modules/backoffice/prediagnostico/warehousePrediagGate';
 
 function mapWarehouseRpcError(message: string): string {
   return formatWarrantyProfileRequiredError(message);
@@ -192,6 +195,69 @@ export function isSeriesPendingWarehouseIngreso(seriesStatus?: string | null): b
 
 export function isSeriesInCentralWarehouse(seriesStatus?: string | null): boolean {
   return seriesStatus === 'in_central_warehouse';
+}
+
+function mapWarehousePrediagIngresoError(message: string): string {
+  if (message.includes('PREDIAG_REQUIRED_CAC')) {
+    return message.replace(/^.*PREDIAG_REQUIRED_CAC:\s*/i, '');
+  }
+  return message;
+}
+
+function isSeriesAwaitingCacWarehousePrediag(seriesStatus?: string | null): boolean {
+  const st = String(seriesStatus ?? '').toLowerCase();
+  return st === 'recepcionado_bodega_general' || st === 'pendiente_ingreso_bodega';
+}
+
+/** CAC: bloquea ingreso físico a Bodega si la OS no tiene prediagnóstico operador. */
+export async function assertCacWarehousePrediagForSeries(
+  supabase: SupabaseClient,
+  serialNumbers: string[],
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const unique = [...new Set(serialNumbers.map((s) => s.trim().toUpperCase()).filter(Boolean))];
+  if (unique.length === 0) return { ok: true };
+
+  const { data: seriesRows, error } = await supabase
+    .from('series')
+    .select('serial_number, current_status, service_order_id, service_orders(os_label, main_serial)')
+    .in('serial_number', unique);
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  const awaiting = (seriesRows || []).filter(
+    (row) => row.service_order_id && isSeriesAwaitingCacWarehousePrediag(row.current_status),
+  );
+  if (awaiting.length === 0) return { ok: true };
+
+  const osIds = [...new Set(awaiting.map((row) => String(row.service_order_id)))];
+  const { data: prediagRows, error: prediagError } = await supabase
+    .from('prediagnosticos')
+    .select('service_order_id, dictamen, clase_carcasa, observaciones')
+    .in('service_order_id', osIds);
+
+  if (prediagError) {
+    return { ok: false, error: prediagError.message };
+  }
+
+  const byOs = new Map((prediagRows || []).map((row) => [String(row.service_order_id), row]));
+  const blockedSerials: string[] = [];
+
+  for (const row of awaiting) {
+    const osId = String(row.service_order_id);
+    const prediagForOs = byOs.get(osId);
+    if (isOperatorPrediagnosticoComplete(prediagForOs)) continue;
+    const sn = String(row.serial_number ?? '').trim();
+    if (sn && !blockedSerials.includes(sn)) blockedSerials.push(sn);
+  }
+
+  if (blockedSerials.length === 0) return { ok: true };
+
+  return {
+    ok: false,
+    error: formatCacWarehousePrediagError(blockedSerials),
+  };
 }
 
 export function canScanSeriesIntoWarehouse(
@@ -860,6 +926,12 @@ export async function createBoxWithSeries(boxData: any, seriesNumbers: string[])
 
   if (boxError) return { error: boxError.message };
 
+  const prediagGate = await assertCacWarehousePrediagForSeries(supabase, uniqueSeries);
+  if (!prediagGate.ok) {
+    await supabase.from('boxes').update({ rack_location: 'ELIMINADO' }).eq('id', box.id);
+    return { error: prediagGate.error };
+  }
+
   // 2. Link series to this box and update their status
   const { data: linked, error: seriesError } = await supabase
     .from('series')
@@ -872,7 +944,7 @@ export async function createBoxWithSeries(boxData: any, seriesNumbers: string[])
 
   if (seriesError) {
     await supabase.from('boxes').update({ rack_location: 'ELIMINADO' }).eq('id', box.id);
-    return { error: seriesError.message };
+    return { error: mapWarehousePrediagIngresoError(seriesError.message) };
   }
 
   if (!linked?.length) {
@@ -924,6 +996,9 @@ export async function addSeriesToBox(boxId: string, seriesNumbers: string[]) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) return { error: "Supabase not configured" };
 
+  const prediagGate = await assertCacWarehousePrediagForSeries(supabase, seriesNumbers);
+  if (!prediagGate.ok) return { error: prediagGate.error };
+
   const { data: linked, error: seriesError } = await supabase
     .from('series')
     .update({ 
@@ -933,7 +1008,10 @@ export async function addSeriesToBox(boxId: string, seriesNumbers: string[]) {
     .in('serial_number', seriesNumbers)
     .select('id, service_order_id');
 
-  if (seriesError) return { error: seriesError.message };
+  if (seriesError) {
+    const msg = mapWarehousePrediagIngresoError(seriesError.message);
+    return { error: msg };
+  }
 
   if (linked?.length) {
     await syncSapTransferIngresadoForSeries(
@@ -976,71 +1054,39 @@ export async function transferBoxesToArea(boxIds: string[], targetArea: string, 
   const rackLocation = targetRack ?? rackFromArea;
   const isWorkshop = rackLocation?.startsWith('TALLER');
 
-  if (isWorkshop && isWarehouseTransferApiEnabled()) {
+  // Phase 0: Bodega→Taller solo vía API autorizada (sin RPC browser a warehouse_dispersion_tx).
+  if (isWorkshop) {
+    if (boxIds.length > WORKSHOP_TRANSFER_BATCH_LIMIT) {
+      return {
+        error: `Máximo ${WORKSHOP_TRANSFER_BATCH_LIMIT} cajas por lote hacia Diagnóstico. Seleccionó ${boxIds.length}; divida en grupos más pequeños.`,
+      };
+    }
     const apiResult = await transferBoxesToWorkshopViaApi(boxIds);
     if (!apiResult.success) {
-      return { error: apiResult.error ?? 'Transferencia fallida' };
+      return { error: apiResult.error ?? 'Transferencia fallida', results: apiResult.results };
     }
-    return { success: true, seriesUpdated: apiResult.transferred ?? boxIds.length };
-  }
-
-  if (isWorkshop && boxIds.length > WORKSHOP_TRANSFER_BATCH_LIMIT) {
     return {
-      error: `Máximo ${WORKSHOP_TRANSFER_BATCH_LIMIT} cajas por lote hacia Diagnóstico. Seleccionó ${boxIds.length}; divida en grupos más pequeños.`,
+      success: true,
+      seriesUpdated: apiResult.transferred ?? boxIds.length,
+      results: apiResult.results,
     };
   }
 
   let successCount = 0;
   let lastError: string | null = null;
   for (const boxId of boxIds) {
-    if (isWorkshop) {
-      const idempotencyKey = warehouseBoxIdempotencyKey(boxId, "dispersion", "taller");
-      const { data, error } = await supabase.rpc(
-        'warehouse_dispersion_tx',
-        withUuidParams(
-          {
-            p_box_id: boxId,
-            p_target_module: 'taller',
-            p_operator_id: operatorId,
-            p_operator_name: userName,
-            p_idempotency_key: idempotencyKey,
-          },
-          ['p_box_id', 'p_operator_id', 'p_idempotency_key']
-        )
-      );
-      if (!error) {
-        const stale = await assertBoxLeftWarehouseInventory(supabase, boxId);
-        if (stale) {
-          lastError = stale;
-          console.error('Error in dispersion (stale success):', stale, data);
-        } else {
-          successCount++;
-        }
-      } else if (String(error.message || '').includes('ALREADY_DISPERSED')) {
-        const stale = await assertBoxLeftWarehouseInventory(supabase, boxId);
-        if (stale) {
-          lastError = stale;
-        } else {
-          successCount++;
-        }
-      } else {
-        lastError = formatSupabaseError(error);
-        console.error('Error in dispersion:', error, data);
-      }
-    } else {
-      const idempotencyKey = warehouseBoxIdempotencyKey(boxId, "traslado", rackLocation);
-      const { error } = await supabase.rpc('warehouse_traslado_tx', {
-        p_box_id: boxId,
-        p_target_location: rackLocation,
-        p_operator_id: asUuidOrNull(operatorId),
-        p_operator_name: userName,
-        p_idempotency_key: idempotencyKey
-      });
-      if (!error) successCount++;
-      else {
-        lastError = formatSupabaseError(error);
-        console.error('Error in traslado:', error);
-      }
+    const idempotencyKey = warehouseBoxIdempotencyKey(boxId, "traslado", rackLocation ?? targetArea);
+    const { error } = await supabase.rpc('warehouse_traslado_tx', {
+      p_box_id: boxId,
+      p_target_location: rackLocation,
+      p_operator_id: asUuidOrNull(operatorId),
+      p_operator_name: userName,
+      p_idempotency_key: idempotencyKey
+    });
+    if (!error) successCount++;
+    else {
+      lastError = formatSupabaseError(error);
+      console.error('Error in traslado:', error);
     }
   }
 

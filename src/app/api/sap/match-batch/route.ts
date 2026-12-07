@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getSupabaseServerClient } from '@/lib/supabase/server';
 import { withErrorHandler } from '@/shared/infrastructure/http/apiHandler';
 import { parseJsonBody } from '@/shared/validation/parseRequest';
+import { BusinessException } from '@/shared/errors/Exceptions';
 import { normalizeSerial } from '@/lib/sap/normalizeSerial';
 
 export const dynamic = 'force-dynamic';
@@ -112,6 +113,20 @@ export const POST = withErrorHandler(async (request: Request) => {
   const seenPair = new Set<string>();
   let queries = 0;
 
+  const assertDb = (err: { message?: string } | null, context: string) => {
+    if (!err?.message) return;
+    const msg = err.message;
+    if (/statement timeout|57014|canceling statement|timeout/i.test(msg)) {
+      throw new BusinessException(
+        `Cruce SAP: tiempo de consulta agotado (${context}). Reintente el lote.`,
+      );
+    }
+    if (/502|503|504|ECONNRESET|fetch failed|Bad Gateway/i.test(msg)) {
+      throw new BusinessException(`Cruce SAP: base de datos ocupada (${context}). Reintente el lote.`);
+    }
+    throw new BusinessException(`Cruce SAP (${context}): ${msg}`);
+  };
+
   for (let i = 0; i < norms.length; i += IN_CHUNK) {
     const chunk = norms.slice(i, i + IN_CHUNK);
     const chunkSet = new Set(chunk);
@@ -134,10 +149,10 @@ export const POST = withErrorHandler(async (request: Request) => {
         .not('service_order_id', 'is', null)
         .in('serial_number', chunk);
       queries += 1;
-      if (byExact.error) throw byExact.error;
+      if (byExact.error) assertDb(byExact.error, 'serial_number');
       mergeRows(byExact.data as SeriesRow[] | null);
     } else {
-      if (byCol.error) throw byCol.error;
+      if (byCol.error) assertDb(byCol.error, 'serial_normalized');
       mergeRows(byCol.data as SeriesRow[] | null);
     }
 
@@ -148,7 +163,7 @@ export const POST = withErrorHandler(async (request: Request) => {
         .not('service_order_id', 'is', null)
         .in(col, chunk);
       queries += 1;
-      if (bySlot.error) throw bySlot.error;
+      if (bySlot.error) assertDb(bySlot.error, col);
       mergeRows(bySlot.data as SeriesRow[] | null);
     }
   }

@@ -5,7 +5,6 @@ import type {
   ClassifyBatchResult,
   ClassifyUnitSkipError,
 } from '../../domain/types/equipment-unit.types';
-import { auditClassifiedSeries, auditClassifyBatchCompleted } from '../audit';
 import { chunkClassifyUnits } from './classify-equipment-batch-chunk';
 import {
   CLASSIFY_TIMEOUT_SAFE_MESSAGE,
@@ -25,11 +24,15 @@ export async function mapClassifyRpcPayload(
   correlationId: string,
 ): Promise<ClassifyBatchResult> {
   const payload = data as {
+    rejected_all?: boolean;
+    technical_error?: boolean;
+    classification_outcome?: string;
     service_orders?: unknown[];
     series_ids?: string[];
     errors?: ClassifyUnitSkipError[];
     units_processed?: number;
     units_skipped?: number;
+    correlation_id?: string;
   } | null;
 
   const serviceOrders = Array.isArray(payload?.service_orders)
@@ -47,37 +50,53 @@ export async function mapClassifyRpcPayload(
   const unitsProcessed = Number(payload?.units_processed ?? serviceOrders.length);
   const unitsSkipped = Number(payload?.units_skipped ?? skippedErrors.length);
 
-  await auditClassifiedSeries(
-    seriesIds,
-    params.sapTransferId,
-    params.registeredBy,
-    correlationId,
-  );
+  const rejectedAll =
+    payload?.rejected_all === true ||
+    (serviceOrders.length === 0 &&
+      unitsProcessed === 0 &&
+      skippedErrors.length > 0 &&
+      skippedErrors.length === params.units.length);
 
-  if (serviceOrders.length > 0) {
-    await auditClassifyBatchCompleted({
-      receptionId: params.receptionId,
-      sapTransferId: params.sapTransferId,
-      unitsCount: serviceOrders.length,
-      seriesCount: seriesIds.length,
-      registeredBy: params.registeredBy,
-      correlationId,
-    });
+  // Eventos de dominio cac.* se emiten en classify_equipment_batch_tx (migración 303+).
+  // Next conserva solo reconciliación de payload; no duplica emit_domain_event post-commit.
+
+  let partialError: string | undefined;
+  let errorTitle: string | undefined;
+  let diagnostic: ClassifyBatchResult['diagnostic'];
+
+  if (skippedErrors.length > 0) {
+    const formatted = formatSkippedClassifyError(skippedErrors[0], correlationId);
+    partialError = formatted.description;
+    errorTitle = formatted.title;
+    diagnostic = formatted.diagnostic;
+  } else if (unitsSkipped > 0 && serviceOrders.length < params.units.length) {
+    partialError = `${params.units.length - serviceOrders.length} equipo(s) no se procesaron; el servidor no devolvió detalle por unidad.`;
+    errorTitle = 'No se pudo clasificar';
   }
 
-  const partialError =
-    skippedErrors.length > 0
-      ? formatSkippedClassifyError(skippedErrors[0])
-      : unitsSkipped > 0 && serviceOrders.length < params.units.length
-        ? `Serie duplicada: ${params.units.length - serviceOrders.length} equipo(s) no se pudieron ingresar. Revise duplicados en el lote o series ya registradas en TC.`
-        : undefined;
+  const isTechnicalError =
+    payload?.technical_error === true ||
+    payload?.classification_outcome === 'technical_error' ||
+    diagnostic?.isTechnicalError === true ||
+    skippedErrors.some((e) => e.is_technical_error === true);
 
   return {
     data: serviceOrders.length > 0 ? serviceOrders : undefined,
     error: partialError,
+    errorTitle,
+    diagnostic: diagnostic
+      ? {
+          ...diagnostic,
+          correlationId: diagnostic.correlationId ?? payload?.correlation_id ?? correlationId,
+        }
+      : rejectedAll
+        ? { correlationId: payload?.correlation_id ?? correlationId }
+        : undefined,
     skippedErrors: skippedErrors.length > 0 ? skippedErrors : undefined,
     unitsProcessed,
     unitsSkipped,
+    rejectedAll: rejectedAll || undefined,
+    isTechnicalError: isTechnicalError || undefined,
   };
 }
 
@@ -138,6 +157,10 @@ async function classifyUnitWithReconcile(
       return reconciledClassifyResult(reconciled);
     }
     return { error: CLASSIFY_TIMEOUT_SAFE_MESSAGE, rpcCode: last.rpcCode };
+  }
+
+  if (last.isTechnicalError) {
+    return last;
   }
 
   const identityHint =

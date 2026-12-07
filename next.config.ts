@@ -1,7 +1,10 @@
 import type { NextConfig } from "next";
 import path from "path";
 
+const distDir = process.env.NEXT_DIST_DIR?.trim() || ".next";
+
 const nextConfig: NextConfig = {
+  distDir,
   turbopack: {
     root: path.resolve(__dirname),
   },

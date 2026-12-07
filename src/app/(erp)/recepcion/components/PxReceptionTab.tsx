@@ -13,6 +13,7 @@ export const PxReceptionTab = (props: any) => {
     useIncrementalCapture, pxInProgressList, isLoadingIncrementalResume,
     onResumePxReception, onDiscardEmptyPxReceptions, isReceptionStarted, isSubmittingPX, finalizeProgress, lastSavedAt,
     incrementalReceptionId, boxMetaByCode, closedBoxes, handleFinalizePX,
+    refreshPrediagReadiness,
     handleAddSN_PX, currentEntry, setCurrentEntry, currentScans, setCurrentScans,
     systemTechnologies, filteredBrands, filteredModels, systemModels,
   } = props;
@@ -180,7 +181,18 @@ export const PxReceptionTab = (props: any) => {
                         )}
                         <Button
                           type="button"
-                          onClick={() => onResumePxReception?.(rec.id)}
+                          disabled={isLoadingIncrementalResume}
+                          onClick={() => {
+                            void (async () => {
+                              try {
+                                await onResumePxReception?.(rec.id);
+                              } catch (error: unknown) {
+                                notify.error(
+                                  error instanceof Error ? error.message : 'No se pudo reanudar la recepción',
+                                );
+                              }
+                            })();
+                          }}
                           className="h-9 px-4 text-[9px] font-black uppercase tracking-widest bg-[var(--accent)] hover:bg-[#25aed4] text-white rounded-xl"
                         >
                           {rec.status === 'FINALIZANDO' ? 'Reanudar finalización' : 'Continuar'}
@@ -356,6 +368,7 @@ export const PxReceptionTab = (props: any) => {
       targetBox={targetBox}
       totalExpected={totalExpected}
       useIncrementalCapture={useIncrementalCapture}
+      refreshPrediagReadiness={refreshPrediagReadiness}
     />
   );
 };

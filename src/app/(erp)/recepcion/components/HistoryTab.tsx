@@ -554,10 +554,8 @@ export const HistoryTab = ({
           async function fetchKPIs() {
             try {
               const kpis = await fetchReceptionHistoryKpis();
-              if (kpis.guiasHoy > 0 || kpis.equiposHoy > 0 || kpis.enEspera > 0) {
-                setKpis(kpis);
-                return;
-              }
+              setKpis(kpis);
+              return;
             } catch (err) {
               console.error('Error fetching KPIs from API:', err);
             }

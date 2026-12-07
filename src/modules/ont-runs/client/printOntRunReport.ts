@@ -1,5 +1,6 @@
 'use client';
 
+import { notify } from '@/components/ui';
 import type { OntRun } from '../domain/types';
 import { renderCertifierReportHtml, escapeHtml } from './certifierReportHtml';
 import { fetchOntRunByRunId } from './ontRunsApi';
@@ -13,6 +14,72 @@ function formatRecordedAt(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleString('es-GT', { dateStyle: 'medium', timeStyle: 'medium' });
+}
+
+/** Dispara el diálogo Guardar como PDF tras cargar el HTML en la ventana de impresión. */
+export function withAutoPrintScript(html: string): string {
+  if (/\bwindow\.print\s*\(/.test(html)) return html;
+  const script = `<script>window.addEventListener('load',function(){setTimeout(function(){try{window.focus();window.print();}catch(_e){}},300);});</script>`;
+  if (html.includes('</body>')) return html.replace('</body>', `${script}</body>`);
+  return `${html}${script}`;
+}
+
+/**
+ * Renderiza el certificado en un iframe oculto e invoca print() sobre ese documento.
+ * Evita window.open('') (pestaña vacía en Cursor / webviews) y no depende de pop-ups.
+ */
+export function openCertificateHtmlInPrintFrame(html: string): boolean {
+  if (typeof document === 'undefined') return false;
+
+  const iframe = document.createElement('iframe');
+  iframe.setAttribute('title', 'Certificado TC-ERP');
+  iframe.setAttribute('aria-hidden', 'true');
+  iframe.style.cssText =
+    'position:fixed;right:0;bottom:0;width:0;height:0;border:0;opacity:0;pointer-events:none;';
+  document.body.appendChild(iframe);
+
+  const win = iframe.contentWindow;
+  if (!win) {
+    iframe.remove();
+    return false;
+  }
+
+  const scheduleCleanup = () => {
+    window.setTimeout(() => {
+      try {
+        iframe.remove();
+      } catch {
+        /* already removed */
+      }
+    }, 180_000);
+  };
+
+  const triggerPrint = () => {
+    window.setTimeout(() => {
+      try {
+        win.focus();
+        win.print();
+      } catch {
+        notify.error('No se pudo abrir el diálogo de impresión');
+      } finally {
+        scheduleCleanup();
+      }
+    }, 450);
+  };
+
+  try {
+    const doc = win.document;
+    doc.open();
+    doc.write(html);
+    doc.close();
+    if (doc.readyState === 'complete') triggerPrint();
+    else win.addEventListener('load', triggerPrint, { once: true });
+  } catch {
+    iframe.remove();
+    return false;
+  }
+
+  return true;
 }
 
 function renderLegacyFlatReport(run: OntRun): string {
@@ -49,24 +116,41 @@ function renderLegacyFlatReport(run: OntRun): string {
   </body></html>`;
 }
 
-/** Imprime / guarda PDF con el mismo esquema del certificador (report_json) cuando existe. */
-export async function printOntRunReport(run: OntRun): Promise<void> {
+export type PrintOntRunReportOptions = {
+  /** Sin toast de éxito (lotes). */
+  quiet?: boolean;
+};
+
+/** Imprime / guarda PDF (diálogo del navegador → Guardar como PDF). */
+export async function printOntRunReport(
+  run: OntRun,
+  options?: PrintOntRunReportOptions
+): Promise<boolean> {
   let resolved = run;
   try {
     const fresh = await fetchOntRunByRunId(run.runId);
     if (fresh) resolved = fresh;
   } catch {
-    /* fila de lista */
+    if (!run.reportJson) {
+      notify.warning('Certificado parcial', {
+        description: 'No se pudo cargar report_json del servidor; se usa la fila visible.',
+      });
+    }
   }
 
-  const printWindow = window.open('', '_blank');
-  if (!printWindow) return;
-
   const html = renderCertifierReportHtml(resolved) || renderLegacyFlatReport(resolved);
-  printWindow.document.write(html);
-  printWindow.document.close();
-  printWindow.onload = () => {
-    printWindow.focus();
-    printWindow.print();
-  };
+  const ok = openCertificateHtmlInPrintFrame(html);
+  if (!ok) {
+    notify.error('No se pudo generar el certificado PDF', {
+      description: 'Use Chrome o Edge en tc-erp.vercel.app (no el navegador embebido de Cursor).',
+    });
+    return false;
+  }
+
+  if (!options?.quiet) {
+    notify.success('Certificado listo', {
+      description: 'En el diálogo elija «Microsoft Print to PDF» / «Guardar como PDF» y guarde el archivo.',
+    });
+  }
+  return true;
 }

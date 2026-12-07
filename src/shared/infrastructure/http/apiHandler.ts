@@ -10,6 +10,7 @@ import {
   BusinessException,
   DomainException,
 } from '../../errors/Exceptions';
+import { LabGateBlockedException } from '@/modules/lab-certification/domain/labGateBlockedException';
 import { logOnlyRoleCheck } from '../../authz/roleGuard';
 import { fireHttpStatusSample } from '@/modules/system-health/server/httpTelemetry';
 
@@ -21,7 +22,19 @@ import { fireHttpStatusSample } from '@/modules/system-health/server/httpTelemet
  * fuga de información (detalles de BD, stack traces, rutas internas); el detalle
  * real se registra del lado del servidor.
  */
-function toClientError(error: unknown): { status: number; message: string; issues?: unknown } {
+function toClientError(error: unknown): {
+  status: number;
+  message: string;
+  issues?: unknown;
+  labGateFailures?: LabGateBlockedException['failures'];
+} {
+  if (error instanceof LabGateBlockedException) {
+    return {
+      status: 422,
+      message: error.message,
+      labGateFailures: error.failures,
+    };
+  }
   if (error instanceof ValidationException) {
     return { status: 400, message: error.message, issues: error.errors };
   }
@@ -119,7 +132,14 @@ export function withErrorHandler<A extends unknown[]>(
         error: true,
       });
       return NextResponse.json(
-        { success: false, error: clientError.message, issues: clientError.issues, correlationId },
+        {
+          success: false,
+          error: clientError.labGateFailures ? 'LAB_GATE_BLOCKED' : clientError.message,
+          message: clientError.message,
+          failures: clientError.labGateFailures,
+          issues: clientError.issues,
+          correlationId,
+        },
         {
           status: clientError.status,
           headers: {

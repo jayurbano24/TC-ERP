@@ -10,7 +10,13 @@ import { erpTab, erpSoftStat, erpInputClass } from '@/lib/design/tokens';
 import { apiFetch } from '@/lib/http/apiFetch';
 import { useQuery } from '@tanstack/react-query';
 import { SapIntegracionErrorBoundary } from './SapIntegracionErrorBoundary';
-import { SAP_PARSE_UPLOAD_MAX_BYTES, SAP_PARSE_UPLOAD_MAX_MB } from '@/lib/sap/sapUploadLimits';
+import {
+  SAP_PARSE_UPLOAD_DIRECT_MAX_BYTES,
+  SAP_PARSE_UPLOAD_DIRECT_MAX_MB,
+  SAP_PARSE_UPLOAD_MAX_BYTES,
+  SAP_PARSE_UPLOAD_MAX_MB,
+} from '@/lib/sap/sapUploadLimits';
+import { uploadSapFileToStorage } from '@/lib/sap/sapStorageUpload';
 import {
   type OsInventoryModules,
 } from '@/lib/sap/osInventoryModules';
@@ -110,6 +116,12 @@ async function apiFetchJsonWithTimeout(
       if (res.status === 401) {
         throw new Error('Sesión expirada durante la carga. Vuelva a iniciar sesión e intente de nuevo.');
       }
+      const corr =
+        typeof data.correlationId === 'string' && data.correlationId
+          ? ` (ref: ${data.correlationId})`
+          : res.headers.get('x-correlation-id')
+            ? ` (ref: ${res.headers.get('x-correlation-id')})`
+            : '';
       const issueHint =
         Array.isArray(data.issues) && data.issues.length > 0
           ? ` (${(data.issues as Array<{ path?: string; message?: string }>)
@@ -117,7 +129,9 @@ async function apiFetchJsonWithTimeout(
               .map((x) => `${x.path || '?'}: ${x.message || ''}`)
               .join('; ')})`
           : '';
-      throw new Error(String(data.error || `Error HTTP ${res.status}`) + issueHint);
+      const msg =
+        String(data.message || data.error || `Error HTTP ${res.status}`) + issueHint + corr;
+      throw new Error(msg);
     }
     return data;
   } catch (err) {
@@ -149,6 +163,81 @@ type SapParseUploadResponse = {
   valuations?: Record<string, string>;
 };
 
+function describeSapParseHttpError(status: number): string {
+  if (status === 413) {
+    return (
+      `El servidor rechazó el cuerpo de la petición (HTTP 413). En Vercel el límite de subida directa es ~${SAP_PARSE_UPLOAD_DIRECT_MAX_MB} MB; ` +
+      'archivos mayores deben cargarse vía Supabase Storage (actualice la app si sigue viendo este error).'
+    );
+  }
+  return `Error al leer archivo (HTTP ${status})`;
+}
+
+async function parseSapUploadViaApi(
+  file: File,
+  logProcess: (msg: string) => void
+): Promise<SapParseUploadResponse> {
+  const useStorage = file.size > SAP_PARSE_UPLOAD_DIRECT_MAX_BYTES;
+
+  if (useStorage) {
+    logProcess(
+      `Archivo > ${SAP_PARSE_UPLOAD_DIRECT_MAX_MB} MB: la API de Vercel no acepta el Excel completo en el body. Subiendo a Supabase Storage…`
+    );
+    const prepRes = await apiFetch('/api/sap/import-jobs/prepare', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileName: file.name, fileSize: file.size }),
+    });
+    const prepJson = (await prepRes.json().catch(() => ({}))) as {
+      success?: boolean;
+      error?: string;
+      job?: { id: string };
+      upload?: { bucket: string; path: string; token: string; signedUrl: string };
+    };
+    if (!prepRes.ok || !prepJson.success || !prepJson.job?.id || !prepJson.upload) {
+      throw new Error(prepJson.error || `No se pudo preparar Storage (HTTP ${prepRes.status})`);
+    }
+
+    await uploadSapFileToStorage({
+      file,
+      bucket: prepJson.upload.bucket,
+      path: prepJson.upload.path,
+      token: prepJson.upload.token,
+      signedUrl: prepJson.upload.signedUrl,
+      onProgress: (p) => {
+        if (p.percentage >= 100) {
+          logProcess(`Supabase Storage: carga completa (${p.mode})`);
+        }
+      },
+    });
+
+    logProcess('Validando estructura G985 en servidor (desde Storage)…');
+    const parseRes = await apiFetch('/api/sap/parse-upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jobId: prepJson.job.id }),
+    });
+    const parseJson = (await parseRes.json().catch(() => ({}))) as SapParseUploadResponse;
+    if (!parseRes.ok || !parseJson.success) {
+      throw new Error(parseJson.error || describeSapParseHttpError(parseRes.status));
+    }
+    return parseJson;
+  }
+
+  logProcess('Subiendo y validando en servidor (Excel G985 no se procesa en el navegador)…');
+  const form = new FormData();
+  form.append('file', file);
+  const parseRes = await apiFetch('/api/sap/parse-upload', {
+    method: 'POST',
+    body: form,
+  });
+  const parseJson = (await parseRes.json().catch(() => ({}))) as SapParseUploadResponse;
+  if (!parseRes.ok || !parseJson.success) {
+    throw new Error(parseJson.error || describeSapParseHttpError(parseRes.status));
+  }
+  return parseJson;
+}
+
 async function runSapMatchingPipeline(
   file: File,
   parsed: {
@@ -179,7 +268,8 @@ async function runSapMatchingPipeline(
   logProcess('Cruce por lotes (solo coincidencias → bajo egress)...');
 
   // Lotes más chicos: menos riesgo de timeout / body grande por request.
-  const BATCH = 800;
+  const BATCH = serials.length > 80_000 ? 600 : 800;
+  const MATCH_CHECKPOINT_KEY = `sap-g985-match:${parsed.hash}`;
   type MatchRow = {
     id: string;
     serial_number: string;
@@ -191,8 +281,40 @@ async function runSapMatchingPipeline(
   let totalQueries = 0;
   let totalElapsed = 0;
   const totalBatches = Math.ceil(serials.length / BATCH);
+  const batchTimeoutMs = serials.length > 50_000 ? 180_000 : 120_000;
+  let startOffset = 0;
 
-  for (let i = 0; i < serials.length; i += BATCH) {
+  try {
+    const raw = sessionStorage.getItem(MATCH_CHECKPOINT_KEY);
+    if (raw) {
+      const ck = JSON.parse(raw) as {
+        hash?: string;
+        nextOffset?: number;
+        allMatches?: MatchRow[];
+        totalQueries?: number;
+        totalElapsed?: number;
+      };
+      if (
+        ck.hash === parsed.hash &&
+        typeof ck.nextOffset === 'number' &&
+        ck.nextOffset > 0 &&
+        ck.nextOffset < serials.length &&
+        Array.isArray(ck.allMatches)
+      ) {
+        allMatches.push(...ck.allMatches);
+        totalQueries = ck.totalQueries ?? 0;
+        totalElapsed = ck.totalElapsed ?? 0;
+        startOffset = ck.nextOffset;
+        logProcess(
+          `↻ Reanudando desde lote ${Math.floor(startOffset / BATCH) + 1}/${totalBatches} · ${allMatches.length} coincidencias ya guardadas`,
+        );
+      }
+    }
+  } catch {
+    /* checkpoint inválido */
+  }
+
+  for (let i = startOffset; i < serials.length; i += BATCH) {
     const chunk = serials.slice(i, i + BATCH);
     const batchMaterials: Record<string, string> = {};
     const batchValuations: Record<string, string> = {};
@@ -204,9 +326,10 @@ async function runSapMatchingPipeline(
     logProcess(`Lote ${batchNo}/${totalBatches}: ${chunk.length} series...`);
     await yieldUi();
 
-    let data: Record<string, unknown> | null = null;
+      let data: Record<string, unknown> | null = null;
     let lastErr: unknown = null;
-    for (let attempt = 1; attempt <= 2; attempt++) {
+    const maxAttempts = 5;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         data = await apiFetchJsonWithTimeout(
           '/api/sap/match-batch',
@@ -219,19 +342,42 @@ async function runSapMatchingPipeline(
               valuations: batchValuations,
             }),
           },
-          120_000
+          batchTimeoutMs,
         );
         lastErr = null;
         break;
       } catch (err) {
         lastErr = err;
-        if (attempt < 2) {
-          logProcess(`  ↻ Reintento lote ${batchNo} tras error transitorio...`);
-          await new Promise((r) => setTimeout(r, 1_500));
+        if (attempt < maxAttempts) {
+          const waitMs = Math.min(30_000, 1_500 * 2 ** (attempt - 1));
+          logProcess(
+            `  ↻ Reintento lote ${batchNo} (${attempt}/${maxAttempts - 1}) en ${Math.round(waitMs / 1000)}s…`,
+          );
+          await new Promise((r) => setTimeout(r, waitMs));
         }
       }
     }
-    if (lastErr || !data) throw lastErr instanceof Error ? lastErr : new Error('Error en lote de cruce');
+    if (lastErr || !data) {
+      try {
+        sessionStorage.setItem(
+          MATCH_CHECKPOINT_KEY,
+          JSON.stringify({
+            hash: parsed.hash,
+            nextOffset: i,
+            allMatches,
+            totalQueries,
+            totalElapsed,
+            savedAt: Date.now(),
+          }),
+        );
+        logProcess(
+          `Progreso guardado (lote ${batchNo}). Vuelva a cargar el mismo archivo para continuar desde aquí.`,
+        );
+      } catch {
+        /* storage lleno */
+      }
+      throw lastErr instanceof Error ? lastErr : new Error('Error en lote de cruce');
+    }
 
     if (!data.success) {
       throw new Error(String(data.error || 'Error en lote de cruce'));
@@ -242,6 +388,28 @@ async function runSapMatchingPipeline(
     totalQueries += stats.queries || 0;
     totalElapsed += stats.elapsedMs || 0;
     logProcess(`  → ${stats.matches ?? matches.length} coincidencias (queries: ${stats.queries || 0})`);
+
+    try {
+      sessionStorage.setItem(
+        MATCH_CHECKPOINT_KEY,
+        JSON.stringify({
+          hash: parsed.hash,
+          nextOffset: i + BATCH,
+          allMatches,
+          totalQueries,
+          totalElapsed,
+          savedAt: Date.now(),
+        }),
+      );
+    } catch {
+      /* storage lleno */
+    }
+  }
+
+  try {
+    sessionStorage.removeItem(MATCH_CHECKPOINT_KEY);
+  } catch {
+    /* ignore */
   }
 
   // Agregar por equipo (solo matches)
@@ -516,19 +684,8 @@ function IntegracionSapPage() {
     }
 
     try {
-      logProcess('Subiendo y validando en servidor (Excel G985 no se procesa en el navegador)...');
       await yieldUi();
-
-      const form = new FormData();
-      form.append('file', file);
-      const parseRes = await apiFetch('/api/sap/parse-upload', {
-        method: 'POST',
-        body: form,
-      });
-      const parseJson = (await parseRes.json().catch(() => ({}))) as SapParseUploadResponse;
-      if (!parseRes.ok || !parseJson.success) {
-        throw new Error(parseJson.error || `Error al leer archivo (${parseRes.status})`);
-      }
+      const parseJson = await parseSapUploadViaApi(file, logProcess);
       if (
         !parseJson.hash ||
         !parseJson.format ||

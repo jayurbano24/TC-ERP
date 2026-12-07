@@ -3,7 +3,11 @@ import {
   CAC_DOMAIN_EVENTS,
   DOMAIN_EVENT_SOURCE,
   emitDomainEvent,
+  emitDomainEventServer,
 } from '@/lib/database/domainEvents';
+
+const emitCacDomainEvent =
+  typeof window === 'undefined' ? emitDomainEventServer : emitDomainEvent;
 
 export const CAC_BACKOFFICE_MODULE = 'cac_backoffice';
 
@@ -56,7 +60,7 @@ export async function auditClassifiedSeries(
       },
     });
 
-    await emitDomainEvent({
+    await emitCacDomainEvent({
       eventType: CAC_DOMAIN_EVENTS.SERIES_CLASSIFIED,
       aggregateType: 'series',
       aggregateId: seriesId,
@@ -95,7 +99,7 @@ export async function auditClassifyBatchCompleted(params: {
     observations: `Lote clasificado: ${params.unitsCount} equipo(s), ${params.seriesCount} serie(s)`,
   });
 
-  await emitDomainEvent({
+  await emitCacDomainEvent({
     eventType: CAC_DOMAIN_EVENTS.CLASSIFY_BATCH_COMPLETED,
     aggregateType: 'reception',
     aggregateId: params.receptionId,
@@ -131,7 +135,7 @@ export async function auditSapTransferCreated(params: {
     observations: `Documento SAP ${params.sapDocumentNumber} registrado en backoffice CAC`,
   });
 
-  await emitDomainEvent({
+  await emitCacDomainEvent({
     eventType: CAC_DOMAIN_EVENTS.SAP_TRANSFER_REGISTERED,
     aggregateType: 'sap_transfer_document',
     aggregateId: params.sapTransferId,
@@ -168,7 +172,7 @@ export async function auditGuideCompleted(params: {
     observations: `Guía ${params.guideNumber} clasificada (${params.category})`,
   });
 
-  await emitDomainEvent({
+  await emitCacDomainEvent({
     eventType: CAC_DOMAIN_EVENTS.GUIDE_COMPLETED,
     aggregateType: 'reception_guide',
     aggregateId: params.guideNumber,
@@ -200,7 +204,7 @@ export async function auditReceptionClassified(params: {
     observations: `Recepción clasificada (${params.guideNumbers.length} guía(s))`,
   });
 
-  await emitDomainEvent({
+  await emitCacDomainEvent({
     eventType: CAC_DOMAIN_EVENTS.RECEPTION_CLASSIFIED,
     aggregateType: 'reception',
     aggregateId: params.receptionId,

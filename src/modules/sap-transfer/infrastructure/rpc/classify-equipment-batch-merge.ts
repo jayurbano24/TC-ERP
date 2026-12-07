@@ -1,38 +1,21 @@
+import { humanizeClassifySkipError } from '../../client/classifySkipErrorPresentation';
 import { humanizeClassifyEquipmentError } from '../../client/humanizeClassifyError';
 import type {
   ClassifyBatchParams,
   ClassifyBatchResult,
   ClassifyUnitSkipError,
 } from '../../domain/types/equipment-unit.types';
-import { isClassifyIdentityMismatch } from './classify-batch-reconcile';
 
-function isIdentityMismatchSkip(err: ClassifyUnitSkipError): boolean {
-  const code = String(err.code || '').toUpperCase();
-  if (code === 'EQUIPMENT_IDENTITY_MISMATCH' || code === 'ACTIVE_OS_CONTEXT_MISMATCH') {
-    return true;
-  }
-  return isClassifyIdentityMismatch(String(err.error || ''));
-}
-
-export function formatSkippedClassifyError(err: ClassifyUnitSkipError): string {
-  const serial = String(err.main_serial || err.serial || '').trim();
-  const detail = String(err.error || '').trim();
-  if (detail) {
-    // Identity/context mismatches must keep their wording so reconcile can detect them.
-    if (isIdentityMismatchSkip(err)) {
-      return humanizeClassifyEquipmentError(detail).description;
-    }
-    const human = humanizeClassifyEquipmentError(
-      serial && !/serie duplicada/i.test(detail) ? `Serie duplicada: ${serial}. ${detail}` : detail
-    );
-    return human.description;
-  }
-  if (serial) {
-    return humanizeClassifyEquipmentError(
-      `Serie duplicada: ${serial} ya está registrada con una orden de servicio activa.`
-    ).description;
-  }
-  return humanizeClassifyEquipmentError('Serie duplicada: una serie del lote ya está registrada.').description;
+export function formatSkippedClassifyError(
+  err: ClassifyUnitSkipError,
+  correlationId?: string,
+): { title: string; description: string; diagnostic: ClassifyBatchResult['diagnostic'] } {
+  const presented = humanizeClassifySkipError(err, { correlationId });
+  return {
+    title: presented.title,
+    description: presented.description,
+    diagnostic: presented.diagnostic,
+  };
 }
 
 export function mergeClassifyBatchResults(
@@ -44,8 +27,13 @@ export function mergeClassifyBatchResults(
   let unitsProcessed = 0;
   let unitsSkipped = 0;
   const fatalErrors: string[] = [];
+  let rejectedAll = false;
+  const baseCorrelation = params.correlationId ?? params.receptionId;
 
   for (const part of parts) {
+    if (part.rejectedAll) {
+      rejectedAll = true;
+    }
     if (part.data?.length) {
       serviceOrders.push(...part.data);
     }
@@ -59,22 +47,44 @@ export function mergeClassifyBatchResults(
     }
   }
 
-  const partialError =
-    skippedErrors.length > 0
-      ? formatSkippedClassifyError(skippedErrors[0])
-      : unitsSkipped > 0 && serviceOrders.length < params.units.length
-        ? `Serie duplicada: ${params.units.length - serviceOrders.length} equipo(s) no se pudieron ingresar. Revise duplicados en el lote o series ya registradas en TC.`
-        : fatalErrors.length > 0 && serviceOrders.length === 0
-          ? fatalErrors[0]
-          : fatalErrors.length > 0
-            ? fatalErrors[fatalErrors.length - 1]
-            : undefined;
+  let partialError: string | undefined;
+  let errorTitle: string | undefined;
+  let diagnostic: ClassifyBatchResult['diagnostic'];
+
+  if (skippedErrors.length > 0) {
+    const formatted = formatSkippedClassifyError(skippedErrors[0], baseCorrelation);
+    partialError = formatted.description;
+    errorTitle = formatted.title;
+    diagnostic = formatted.diagnostic;
+  } else if (unitsSkipped > 0 && serviceOrders.length < params.units.length) {
+    const missing = params.units.length - serviceOrders.length;
+    const human = humanizeClassifyEquipmentError(
+      `${missing} equipo(s) no se procesaron; el servidor no devolvió detalle por unidad.`,
+    );
+    partialError = human.description;
+    errorTitle = human.title;
+  } else if (fatalErrors.length > 0 && serviceOrders.length === 0) {
+    partialError = fatalErrors[0];
+    const human = humanizeClassifyEquipmentError(fatalErrors[0]);
+    errorTitle = human.title;
+  } else if (fatalErrors.length > 0) {
+    partialError = fatalErrors[fatalErrors.length - 1];
+    const human = humanizeClassifyEquipmentError(fatalErrors[fatalErrors.length - 1]);
+    errorTitle = human.title;
+  }
+
+  if (serviceOrders.length === 0 && skippedErrors.length >= params.units.length && unitsProcessed === 0) {
+    rejectedAll = true;
+  }
 
   return {
     data: serviceOrders.length > 0 ? serviceOrders : undefined,
     error: partialError,
+    errorTitle,
+    diagnostic,
     skippedErrors: skippedErrors.length > 0 ? skippedErrors : undefined,
     unitsProcessed,
     unitsSkipped,
+    rejectedAll: rejectedAll || undefined,
   };
 }

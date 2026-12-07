@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { shouldLogWebVitalSample } from '@/shared/infrastructure/observabilityLogSampling';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,17 +28,23 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false }, { status: 400 });
     }
 
-    console.info(
-      '[web-vitals]',
-      JSON.stringify({
-        name: body.name,
-        value: Math.round(body.value * 100) / 100,
-        rating: body.rating ?? null,
-        path: body.path ?? null,
-        navigationType: body.navigationType ?? null,
-        id: body.id ?? null,
+    if (
+      shouldLogWebVitalSample({
+        rating: body.rating ?? undefined,
       })
-    );
+    ) {
+      console.info(
+        '[web-vitals]',
+        JSON.stringify({
+          name: body.name,
+          value: Math.round(body.value * 100) / 100,
+          rating: body.rating ?? null,
+          path: body.path ?? null,
+          navigationType: body.navigationType ?? null,
+          id: body.id ?? null,
+        })
+      );
+    }
 
     return new NextResponse(null, { status: 204 });
   } catch {

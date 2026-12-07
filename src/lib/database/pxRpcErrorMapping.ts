@@ -117,6 +117,16 @@ export function mapRpcCaptureError(
   if (msg.includes('RECEPTION_EMPTY')) {
     return 'No hay equipos capturados para finalizar.';
   }
+  if (msg.includes('PREDIAG_REQUIRED_CAC')) {
+    return msg.replace(/^.*PREDIAG_REQUIRED_CAC:\s*/i, '');
+  }
+  if (msg.includes('PREDIAG_REQUIRED')) {
+    const stripped = msg.replace(/^.*PREDIAG_REQUIRED:\s*/i, '');
+    if (context === 'finalize' && !/Complete el prediagnóstico en Recepción PX/i.test(stripped)) {
+      return `Complete el prediagnóstico en Recepción PX. ${stripped}`;
+    }
+    return stripped;
+  }
 
   if (
     parsed.code === 'CAPTURE_TIMEOUT' ||

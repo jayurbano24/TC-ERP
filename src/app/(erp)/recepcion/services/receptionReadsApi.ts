@@ -1,4 +1,4 @@
-import { apiFetch } from '@/lib/http/apiFetch';
+import { apiFetch, readApiJson } from '@/lib/http/apiFetch';
 
 export async function fetchPxPrintData(receptionId: string) {
   const res = await apiFetch(`/api/recepcion/px/${receptionId}/print-data`);
@@ -29,9 +29,15 @@ export async function fetchCacReceptionGuides(receptionIds: string[]) {
 
 export async function fetchReceptionHistoryKpis() {
   const res = await apiFetch('/api/recepcion/history/kpis');
-  const json = await res.json();
-  if (!json.success) throw new Error(json.error || 'Error al cargar KPIs');
-  return json.data as { guiasHoy: number; equiposHoy: number; enEspera: number };
+  const json = await readApiJson<{
+    success?: boolean;
+    data?: { guiasHoy: number; equiposHoy: number; enEspera: number };
+    error?: string;
+  }>(res);
+  if (json.success === false || !json.data) {
+    throw new Error(json.error || 'Error al cargar KPIs');
+  }
+  return json.data;
 }
 
 export async function patchReceptionSap(receptionId: string, sapDocument: string) {

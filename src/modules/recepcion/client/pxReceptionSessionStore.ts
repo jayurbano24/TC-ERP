@@ -252,8 +252,8 @@ export function createPxReceptionSessionStore(
       if (state.receptionId) {
         cancelInFlightForReception(state.receptionId);
       }
+      // No fijar receptionId hasta confirmar resume — evita id en memoria sin snapshot (UI vacía).
       patchState({
-        receptionId,
         snapshotEntry: null,
         appliedVersion: 0,
       });

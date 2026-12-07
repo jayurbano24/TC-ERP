@@ -53,7 +53,7 @@ export function ExcelColumnFilter({
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
   const [dragging, setDragging] = useState(false);
 
-  const isActive = selected != null && selected.size < values.length;
+  const isActive = selected != null && selected.size > 0 && selected.size < values.length;
   const hasSort = sortDir === 'asc' || sortDir === 'desc';
 
   const openMenu = () => {
@@ -63,7 +63,7 @@ export function ExcelColumnFilter({
         clampPos(rect.bottom + 4, rect.left, 360)
       );
     }
-    if (selected == null) {
+    if (selected == null || selected.size === 0) {
       setDraft(new Set(values));
     } else {
       setDraft(new Set(selected));
@@ -156,9 +156,7 @@ export function ExcelColumnFilter({
   };
 
   const apply = () => {
-    if (draft.size === 0) {
-      onChange(new Set());
-    } else if (draft.size >= values.length) {
+    if (draft.size === 0 || draft.size >= values.length) {
       onChange(null);
     } else {
       onChange(new Set(draft));
@@ -167,6 +165,8 @@ export function ExcelColumnFilter({
   };
 
   const clearFilter = () => {
+    setDraft(new Set(values));
+    setQuery('');
     onChange(null);
     onSort?.(null);
     setOpen(false);
@@ -292,7 +292,11 @@ export function ExcelColumnFilter({
                   </button>
                   <button
                     type="button"
-                    onClick={clearFilter}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      clearFilter();
+                    }}
                     className="rounded-md border border-[var(--border)] px-2 py-1 text-[9px] font-black uppercase tracking-wide text-rose-600 hover:bg-rose-50"
                   >
                     Limpiar

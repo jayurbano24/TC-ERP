@@ -161,7 +161,7 @@ export const PxDashboardView = (props: any) => {
         {!canFinalize && activeBoxCodes.length > 0 && (
           <div className="rounded-2xl border border-amber-200 bg-amber-50 px-5 py-3">
             <p className="text-[11px] font-black uppercase tracking-widest text-amber-800">
-              Para finalizar: complete cada caja, ciérrela con &quot;Cerrar caja&quot;, y luego use Finalizar Recepción.
+              Para finalizar: complete cada caja, registre el pre-diagnóstico de cada equipo, ciérrela con &quot;Cerrar caja&quot; y luego use Finalizar Recepción.
             </p>
             {!finalizeCheck.ok && (
               <p className="text-xs font-bold text-amber-700 mt-1">{finalizeCheck.reason}</p>
@@ -234,7 +234,11 @@ export const PxDashboardView = (props: any) => {
               const uniqueModels = Array.from(new Set(boxItems.map((i: any) => `${i.marca} ${i.modelo}`)));
 
               return (
-                <Card key={boxCode} className={`p-0 overflow-hidden shadow hover:shadow-md transition-all border-l-4 ${isClosed ? 'border-l-emerald-500' : isComplete ? 'border-l-[var(--heading)]' : 'border-l-[var(--accent)]'}`}>
+                <Card
+                  key={boxCode}
+                  data-px-box-code={boxCode}
+                  className={`p-0 overflow-hidden shadow hover:shadow-md transition-all border-l-4 ${isClosed ? 'border-l-emerald-500' : isComplete ? 'border-l-[var(--heading)]' : 'border-l-[var(--accent)]'}`}
+                >
                   <div className="p-3 flex justify-between items-start border-b border-slate-50">
                     <div>
                       <div className="flex items-center gap-2">

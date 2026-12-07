@@ -10,6 +10,16 @@ import {
   assertWorkshopDiagnosticOutcomeAllowed,
   assertWorkshopRepairsMatchDiagnostics,
 } from '@/modules/workshop/server/workshopDiagnosticRepairValidation';
+import { mapWorkshopOperateRpcError } from '@/modules/workshop/server/workshopOperateRpcErrors';
+import { assertLabGateDiagnosticOperate } from '@/modules/lab-certification/application/assertLabGateDiagnosticOperate';
+import {
+  expectedSeriesStatusForWorkshopAction,
+  formatWorkshopActionStageMismatchMessage,
+  workshopTabForExpectedStatus,
+} from '@/modules/workshop/shared/workshopTabStatus';
+function toOperateDataError(context: string, message: string): BusinessException {
+  return new BusinessException(`${context}: ${message}`);
+}
 
 export function resolveWorkshopNextStatus(result: string): string {
   if (result === 'reacondicionado') return 'ready_to_dispatch';
@@ -79,7 +89,7 @@ export async function expandSeriesIdsToEquipmentSiblings(
       .from('series')
       .select('id, service_order_id')
       .in('id', chunk);
-    if (error) throw new Error(error.message);
+    if (error) throw toOperateDataError('No se pudo resolver el equipo', error.message);
     for (const row of data || []) {
       if (row.service_order_id) osIds.add(String(row.service_order_id));
       else orphanIds.push(String(row.id));
@@ -95,7 +105,7 @@ export async function expandSeriesIdsToEquipmentSiblings(
       .select('id')
       .in('service_order_id', chunk)
       .in('current_status', [...WORKSHOP_PIPELINE_STATUSES]);
-    if (error) throw new Error(error.message);
+    if (error) throw toOperateDataError('No se pudo expandir series del equipo', error.message);
     for (const row of data || []) {
       expanded.add(String(row.id));
     }
@@ -113,17 +123,56 @@ export type WorkshopOperateParams = {
   userId: string;
   userRole?: string;
   operatorName?: string;
+  /** Clave de idempotencia (UUID); la RPC la persiste en la misma TX. */
+  idempotencyKey: string;
 };
 
-/** Actualiza series + auditoría en lotes (servidor, sin N round-trips al browser). */
-export async function operateWorkshopSeriesBatch(
-  _userClient: SupabaseClient,
-  params: WorkshopOperateParams
-): Promise<{ processed: number }> {
-  const { seriesIds, result, notes, selectedDiagnostics = [], actionName, userId, userRole, operatorName } =
-    params;
+export type WorkshopOperateBatchResult = {
+  processed: number;
+  fromStatus: string | null;
+  toStatus: string | null;
+  sourceTab: string | null;
+  targetTab: string | null;
+  seriesIds: string[];
+  serviceOrderIds: string[];
+};
 
-  if (seriesIds.length === 0) return { processed: 0 };
+/**
+ * Valida prerrequisitos en Node (fail-fast) y muta vía RPC atómica
+ * `workshop_operate_batch_tx` con JWT de usuario (G2–G3).
+ * Lecturas de catálogo/prerreq pueden usar service_role; la mutación no.
+ */
+export async function operateWorkshopSeriesBatch(
+  userClient: SupabaseClient,
+  params: WorkshopOperateParams
+): Promise<WorkshopOperateBatchResult> {
+  const {
+    seriesIds,
+    result,
+    notes,
+    selectedDiagnostics = [],
+    actionName,
+    userId,
+    operatorName,
+    idempotencyKey,
+  } = params;
+
+  const key = String(idempotencyKey || '').trim();
+  if (!key) {
+    throw new BusinessException('idempotency_key requerido');
+  }
+
+  if (seriesIds.length === 0) {
+    return {
+      processed: 0,
+      fromStatus: null,
+      toStatus: null,
+      sourceTab: null,
+      targetTab: null,
+      seriesIds: [],
+      serviceOrderIds: [],
+    };
+  }
 
   const admin = getSupabaseServerClient();
 
@@ -137,7 +186,7 @@ export async function operateWorkshopSeriesBatch(
       .from('series')
       .select('id, service_order_id, current_status')
       .in('id', chunk);
-    if (error) throw new Error(error.message);
+    if (error) throw toOperateDataError('No se pudo leer el estado de las series', error.message);
     for (const row of data || []) {
       const id = String(row.id);
       seriesToOs.set(id, row.service_order_id ? String(row.service_order_id) : null);
@@ -145,141 +194,105 @@ export async function operateWorkshopSeriesBatch(
     }
   }
 
-  const completedBySeries = await loadWorkshopCompletionBySeries(admin, targetSeriesIds);
-  const prerequisiteCheck = validateEquipmentPrerequisites(
-    targetSeriesIds,
-    seriesToOs,
-    completedBySeries,
-    actionName,
-    seriesStatus
-  );
-  if (!prerequisiteCheck.ok) {
-    throw new BusinessException(prerequisiteCheck.message);
-  }
+  const statusList = targetSeriesIds.map((id) => seriesStatus.get(id) || '');
+  const fromStatus = statusList[0] || '';
 
-  assertAllowedWorkshopResult(actionName, result);
+  // Replay idempotente: si la clave ya confirmó, la RPC devuelve el resultado sin re-mutar.
+  // No aplicar pre-check de etapa (el equipo ya avanzó de estado).
+  const { data: priorIdem } = await admin
+    .from('workshop_operate_idempotency')
+    .select('idempotency_key')
+    .eq('idempotency_key', key)
+    .eq('operator_id', userId)
+    .maybeSingle();
+  const idempotencyReplay = Boolean(priorIdem?.idempotency_key);
 
-  await assertWorkshopDiagnosticOutcomeAllowed(
-    admin,
-    selectedDiagnostics,
-    result,
-    actionName,
-  );
-
-  await assertWorkshopRepairsMatchDiagnostics(
-    admin,
-    targetSeriesIds,
-    selectedDiagnostics,
-    actionName,
-  );
-
-  const nextStatus = resolveWorkshopNextStatus(result);
-  const updateData: Record<string, unknown> = { current_status: nextStatus };
-  if (actionName === 'DIAGNÓSTICO INICIAL COMPLETADO') {
-    updateData.current_diagnostics = selectedDiagnostics;
-  }
-  const persistsRepairs =
-    actionName === 'REPARACIÓN COMPLETADA' ||
-    actionName === 'REPARACIÓN L3 COMPLETADA' ||
-    (actionName === 'CONTROL DE CALIDAD COMPLETADO' && selectedDiagnostics.length > 0);
-
-  if (persistsRepairs) {
-    updateData.current_repairs = selectedDiagnostics;
-  }
-
-  const auditPayload = {
-    result,
-    notes,
-    nextStatus,
-    operator_name: operatorName,
-    diagnostics: actionName === 'DIAGNÓSTICO INICIAL COMPLETADO' ? selectedDiagnostics : undefined,
-    repairs: persistsRepairs ? selectedDiagnostics : undefined,
-    items: persistsRepairs ? selectedDiagnostics : undefined,
-    qc_repair_correction:
-      actionName === 'CONTROL DE CALIDAD COMPLETADO' && selectedDiagnostics.length > 0
-        ? true
-        : undefined,
-    equipment_complete: true,
-    requested_series: seriesIds.length,
-    expanded_series: targetSeriesIds.length,
-  };
-
-  let processed = 0;
-
-  // Update con service role: el endpoint ya autenticó al operador. El client RLS
-  // del usuario puede devolver success con 0 filas (p.ej. puesto "TECNICO JUNIOR"
-  // sin enum operacional `tecnico`) → toast verde y la serie se queda en etapa.
-
-  for (const chunk of chunkIds(targetSeriesIds)) {
-    const { data: updatedRows, error: updateError } = await admin
-      .from('series')
-      .update(updateData)
-      .in('id', chunk)
-      .select('id');
-
-    if (updateError) {
-      const msg = updateError.message || '';
-      if (/current_repairs/i.test(msg) && /does not exist|column/i.test(msg)) {
-        throw new BusinessException(
-          'Falta migración 245 (current_repairs) en la base de datos. Ejecute supabase db push e intente de nuevo.',
-        );
-      }
-      throw new Error(msg);
-    }
-
-    const updatedCount = updatedRows?.length ?? 0;
-    if (updatedCount !== chunk.length) {
-      throw new Error(
-        `No se actualizaron todas las series (${updatedCount}/${chunk.length}). Reintente o revise permisos.`
+  const expectedForAction = expectedSeriesStatusForWorkshopAction(actionName);
+  if (!idempotencyReplay && expectedForAction && fromStatus) {
+    const mismatch = targetSeriesIds.find(
+      (id) => (seriesStatus.get(id) || '') !== expectedForAction
+    );
+    if (mismatch) {
+      throw new BusinessException(
+        formatWorkshopActionStageMismatchMessage({
+          currentStatus: seriesStatus.get(mismatch) || fromStatus,
+          expectedStatus: expectedForAction,
+        })
       );
     }
-
-    const auditRows = chunk.flatMap((recordId) => {
-      const rows: Array<Record<string, unknown>> = [];
-
-      if (persistsRepairs && actionName === 'CONTROL DE CALIDAD COMPLETADO') {
-        rows.push({
-          user_id: userId,
-          user_role: userRole || 'Desconocido',
-          module: 'Taller',
-          table_name: 'series',
-          record_id: recordId,
-          action: 'REPARACIÓN CORREGIDA EN QC',
-          severity: 'INFO',
-          new_values: {
-            repairs: selectedDiagnostics,
-            items: selectedDiagnostics,
-            operator_name: operatorName,
-            source_action: actionName,
-            qc_result: result,
-            equipment_complete: true,
-          },
-          user_agent: 'api/v1/workshop/operate-batch',
-        });
-      }
-
-      rows.push({
-        user_id: userId,
-        user_role: userRole || 'Desconocido',
-        module: 'Taller',
-        table_name: 'series',
-        record_id: recordId,
-        action: actionName,
-        severity: 'INFO',
-        new_values: auditPayload,
-        user_agent: 'api/v1/workshop/operate-batch',
-      });
-
-      return rows;
-    });
-
-    const { error: auditError } = await admin.from('erp_audit_logs').insert(auditRows);
-    if (auditError) {
-      throw new Error(`Auditoría: ${auditError.message}`);
-    }
-
-    processed += chunk.length;
   }
 
-  return { processed };
+  if (!idempotencyReplay) {
+    const completedBySeries = await loadWorkshopCompletionBySeries(admin, targetSeriesIds);
+    const prerequisiteCheck = validateEquipmentPrerequisites(
+      targetSeriesIds,
+      seriesToOs,
+      completedBySeries,
+      actionName,
+      seriesStatus
+    );
+    if (!prerequisiteCheck.ok) {
+      throw new BusinessException(prerequisiteCheck.message);
+    }
+
+    assertAllowedWorkshopResult(actionName, result);
+
+    await assertWorkshopDiagnosticOutcomeAllowed(
+      admin,
+      selectedDiagnostics,
+      result,
+      actionName,
+    );
+
+    await assertWorkshopRepairsMatchDiagnostics(
+      admin,
+      targetSeriesIds,
+      selectedDiagnostics,
+      actionName,
+    );
+
+    await assertLabGateDiagnosticOperate(admin, {
+      actionName,
+      result,
+      targetSeriesIds,
+    });
+  }
+
+  // p_operator_id debe coincidir con auth.uid() del JWT (la RPC lo exige; no es fuente de identidad).
+  const serviceOrderIds = [
+    ...new Set(
+      [...seriesToOs.values()].filter((id): id is string => Boolean(id)),
+    ),
+  ];
+
+  const { data, error } = await userClient.rpc('workshop_operate_batch_tx', {
+    p_series_ids: targetSeriesIds,
+    p_action_name: actionName,
+    p_result: result,
+    p_notes: notes,
+    p_diagnostics: selectedDiagnostics,
+    p_operator_id: userId,
+    p_operator_name: operatorName ?? null,
+    p_idempotency_key: key,
+  });
+
+  if (error) {
+    throw mapWorkshopOperateRpcError(error.message);
+  }
+
+  const payload = (data || {}) as { processed?: number; next_status?: string };
+  const processed = Number(payload.processed ?? targetSeriesIds.length);
+  const toStatus = String(payload.next_status || resolveWorkshopNextStatus(result));
+  const sourceTab = workshopTabForExpectedStatus(fromStatus);
+  const targetTab = workshopTabForExpectedStatus(toStatus);
+
+  return {
+    processed,
+    fromStatus: fromStatus || null,
+    toStatus,
+    sourceTab,
+    targetTab,
+    seriesIds: targetSeriesIds,
+    serviceOrderIds,
+  };
 }

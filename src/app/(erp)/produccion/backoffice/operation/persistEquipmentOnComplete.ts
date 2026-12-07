@@ -4,7 +4,6 @@ import { getSupabaseBrowserClient } from '@/lib/supabase/client';
 import { notify } from '@/components/ui/messaging/messageStore';
 import { createServiceOrders } from '@/modules/recepcion/client/receptions';
 import { createOrGetSapTransfer, classifyEquipmentBatch } from '@/modules/sap-transfer/client/sapTransferData';
-import { humanizeClassifyEquipmentError } from '@/modules/sap-transfer/client/humanizeClassifyError';
 import { generateClientCorrelationId } from '@/shared/infrastructure/http/correlationId.client';
 import { countReadyEquipmentUnits } from '../historyTrayUtils';
 import type { GuideItem, SapTransferGroup } from '../types';
@@ -25,6 +24,8 @@ export type PersistEquipmentResult = {
   aborted: boolean;
   osCreatedCount: number;
   equipmentPersistError: string | null;
+  equipmentClassifyTitle?: string | null;
+  equipmentClassifyDiagnostic?: import('@/modules/sap-transfer/domain/types/equipment-unit.types').ClassifyErrorDiagnostic | null;
   expectedUnits: number;
   correlationId: string;
 };
@@ -44,6 +45,8 @@ export async function persistEquipmentOnComplete(params: PersistEquipmentParams)
 
   let osCreatedCount = 0;
   let equipmentPersistError: string | null = null;
+  let equipmentClassifyTitle: string | null = null;
+  let equipmentClassifyDiagnostic: PersistEquipmentResult['equipmentClassifyDiagnostic'] = null;
 
   const expectedUnits = countReadyEquipmentUnits(guideItems);
   const requiredUnits = guideItems.reduce((sum, item) => sum + item.cantidad, 0);
@@ -160,8 +163,9 @@ export async function persistEquipmentOnComplete(params: PersistEquipmentParams)
       }
 
       if (batchRes.error) {
-        const human = humanizeClassifyEquipmentError(batchRes.error);
-        equipmentPersistError = human.description;
+        equipmentPersistError = batchRes.error;
+        equipmentClassifyTitle = batchRes.errorTitle ?? null;
+        equipmentClassifyDiagnostic = batchRes.diagnostic ?? null;
       }
     } else {
       const legacyRes = await createServiceOrders(activeReceptionId, unitsForOS, updatedGuideId);
@@ -173,5 +177,13 @@ export async function persistEquipmentOnComplete(params: PersistEquipmentParams)
     }
   }
 
-  return { aborted: false, osCreatedCount, equipmentPersistError, expectedUnits, correlationId };
+  return {
+    aborted: false,
+    osCreatedCount,
+    equipmentPersistError,
+    equipmentClassifyTitle,
+    equipmentClassifyDiagnostic,
+    expectedUnits,
+    correlationId,
+  };
 }

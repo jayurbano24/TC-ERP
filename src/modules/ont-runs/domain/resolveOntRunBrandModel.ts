@@ -16,23 +16,37 @@ function isGenericDeviceType(value: string): boolean {
   return GENERIC_DEVICE_TYPE.test(v);
 }
 
+/** HITRON / HISTRON (typo histórico en lab y SAP) → nombre canónico HISTRON. */
+const BRAND_DISPLAY_ALIASES: Record<string, string> = {
+  HITRON: 'HISTRON',
+  HISTRON: 'HISTRON',
+};
+
+export function normalizeBrandDisplay(brand: string): string {
+  const t = brand.trim();
+  if (!t || t === '—') return '—';
+  const upper = t.toLocaleUpperCase('es');
+  return BRAND_DISPLAY_ALIASES[upper] ?? upper;
+}
+
 function inferBrandFromModel(model: string): string {
-  const m = model.toUpperCase();
-  if (/^HG|^EG|^HN|^HS|^MA56|^SmartAX/i.test(model)) return 'Huawei';
+  if (/^HG|^EG|^HN|^HS|^MA56|^SmartAX/i.test(model)) return 'HUAWEI';
   if (/^F670|^F660|^ZX|^ZTE/i.test(model)) return 'ZTE';
-  if (/^G-|^G010|^G140|^G240|^G-240|^Nokia/i.test(model)) return 'Nokia';
-  if (/^CG-|^CHITA|^Hitron/i.test(model)) return 'Hitron';
-  if (/^TC|^Arris|^Motorola|^MB/i.test(model)) return 'Arris/Motorola';
+  if (/^G-|^G010|^G140|^G240|^G-240|^Nokia/i.test(model)) return 'NOKIA';
+  if (/^CG-|^CHITA|^Hitron|^Histron/i.test(model)) return 'HISTRON';
+  if (/^KAON/i.test(model)) return 'KAON';
+  if (/^TC|^Arris|^Motorola|^MB/i.test(model)) return 'ARRIS/MOTOROLA';
   return '';
 }
 
 function inferBrandFromKind(kind: string): string {
   const k = kind.toLowerCase();
-  if (k.includes('huawei')) return 'Huawei';
+  if (k.includes('huawei')) return 'HUAWEI';
   if (k.includes('zte')) return 'ZTE';
-  if (k.includes('nokia')) return 'Nokia';
-  if (k.includes('hitron')) return 'Hitron';
-  if (k.includes('arris') || k.includes('motorola')) return 'Arris/Motorola';
+  if (k.includes('nokia')) return 'NOKIA';
+  if (k.includes('hitron') || k.includes('histron')) return 'HISTRON';
+  if (k.includes('kaon')) return 'KAON';
+  if (k.includes('arris') || k.includes('motorola')) return 'ARRIS/MOTOROLA';
   return '';
 }
 
@@ -70,8 +84,10 @@ export function resolveOntRunBrandModel(run: OntRun): OntRunBrandModel {
     model = deviceType;
   }
 
+  const displayBrand = brand ? normalizeBrandDisplay(brand) : '—';
+
   return {
-    brand: brand || '—',
+    brand: displayBrand,
     model: model || '—',
   };
 }

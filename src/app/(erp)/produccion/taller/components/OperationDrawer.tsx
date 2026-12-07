@@ -19,6 +19,19 @@ import {
   printKaonQcLabel,
 } from '../printKaonQcLabel';
 import {
+  explainClaroLotePrintBlock,
+  printClaroQcLoteLabel,
+  resolveClaroLoteTreatment,
+  resolveSapBarcodeSerial,
+} from '../printClaroQcLoteLabel';
+import { printClaroManualBatchLabels } from '../printClaroManualBatchLabel';
+import {
+  explainManualLoteInvalid,
+  isValidManualLoteCode,
+  type ClaroTscLabelKind,
+} from '../claroTscLabelCatalog';
+import { ClaroTscPrintControls } from './ClaroTscPrintControls';
+import {
   filterDiagnosticsForTechnology,
   intersectAllowedRepairIdsAcrossEquipments,
   resolveAllowedOutcomesForDiagnostics,
@@ -26,6 +39,13 @@ import {
   WORKSHOP_DIAGNOSTIC_OUTCOME_LABELS,
   type WorkshopDiagnosticOutcome,
 } from '@/modules/workshop/shared/workshopDiagnosticRepairPolicy';
+import { LabCertificationStatus } from '@/modules/lab-certification/components/LabCertificationStatus';
+import { LabCertificationBatchStatus } from '@/modules/lab-certification/components/LabCertificationBatchStatus';
+import type { LabBatchSummary } from '@/modules/lab-certification/application/validateLabGateBatch';
+import type { LabValidationResult } from '@/modules/lab-certification/domain/lab-certification.types';
+import {
+  isLabGateDiagnosticTransitionBlocked,
+} from '@/modules/lab-certification/domain/labGateDiagnosticTransition';
 
 type PrediagnosticoCatalogItem = { id: string; name: string; kind?: string };
 type PrediagnosticoSnapshot = {
@@ -146,6 +166,8 @@ type Props = {
   lockedRepProfile: string | null;
   lockedRepairs: string[];
   loading: boolean;
+  /** Bloqueo de Guardar (cola o envío operate); distinto de `loading` de la tabla. */
+  operateSubmitting?: boolean;
   catDiagnosticos: any[];
   catReparaciones: any[];
   catTecnologias: any[];
@@ -153,6 +175,10 @@ type Props = {
   catReacondicionadoTests: any[];
   handleCompleteOperation: () => void;
   onRequestPart?: () => void;
+  qcTscLabelKind: ClaroTscLabelKind;
+  setQcTscLabelKind: (v: ClaroTscLabelKind) => void;
+  qcManualLote: string;
+  setQcManualLote: (v: string) => void;
 };
 
 /**
@@ -198,6 +224,7 @@ export const OperationDrawer = memo(function OperationDrawer({
   lockedRepProfile,
   lockedRepairs,
   loading,
+  operateSubmitting = false,
   catDiagnosticos,
   catReparaciones,
   catTecnologias,
@@ -205,6 +232,10 @@ export const OperationDrawer = memo(function OperationDrawer({
   catReacondicionadoTests,
   handleCompleteOperation,
   onRequestPart,
+  qcTscLabelKind,
+  setQcTscLabelKind,
+  qcManualLote,
+  setQcManualLote,
 }: Props) {
   const operationItems = useMemo(
     () =>
@@ -348,6 +379,164 @@ export const OperationDrawer = memo(function OperationDrawer({
   const [prediagnosticoLoading, setPrediagnosticoLoading] = useState(false);
   const [prediagnosticoMissing, setPrediagnosticoMissing] = useState(false);
   const [showPrediagnosticoDetail, setShowPrediagnosticoDetail] = useState(false);
+  const [labCertification, setLabCertification] = useState<LabValidationResult | null>(null);
+  const [labCertificationLoading, setLabCertificationLoading] = useState(false);
+  const [labCertificationError, setLabCertificationError] = useState<string | null>(null);
+  const [labBatch, setLabBatch] = useState<LabBatchSummary | null>(null);
+  const [labBatchLoading, setLabBatchLoading] = useState(false);
+  const [labBatchError, setLabBatchError] = useState<string | null>(null);
+
+  const labDiagnosticExitBlocked = useMemo(() => {
+    if (activeTab !== 'diagnostico') return null;
+    if (!diagnosticResult || (diagnosticResult !== 'reacondicionado' && diagnosticResult !== 'reparacion')) {
+      return null;
+    }
+    if (Array.isArray(selectedForOperation)) {
+      const blocked = labBatch?.results?.find((r) => isLabGateDiagnosticTransitionBlocked(r));
+      if (!blocked) return null;
+      return blocked.message ?? 'Certificación TC-LAB obligatoria no cumplida.';
+    }
+    if (!labCertification || !isLabGateDiagnosticTransitionBlocked(labCertification)) return null;
+    return labCertification.message ?? 'Certificación TC-LAB obligatoria no cumplida.';
+  }, [
+    activeTab,
+    diagnosticResult,
+    labBatch?.results,
+    labCertification,
+    selectedForOperation,
+  ]);
+
+  const refreshLabCertification = useMemo(() => {
+    return () => {
+      const target = Array.isArray(selectedForOperation) ? null : selectedForOperation;
+      const seriesId = String(
+        target?.seriesId || target?.all_dbIds?.[0] || '',
+      ).trim();
+      if (!seriesId || activeTab !== 'diagnostico') return;
+      setLabCertificationLoading(true);
+      setLabCertificationError(null);
+      const params = new URLSearchParams({
+        seriesId,
+        gate: 'INITIAL_DIAGNOSTIC',
+      });
+      void apiFetch(`/api/v1/workshop/lab-certification?${params}`)
+        .then(async (res) => {
+          const data = (await res.json().catch(() => ({}))) as LabValidationResult & {
+            error?: string;
+          };
+          if (!res.ok) throw new Error(data?.error || 'No se pudo consultar TC-LAB');
+          setLabCertification(data);
+        })
+        .catch((err) => {
+          setLabCertification(null);
+          setLabCertificationError(err instanceof Error ? err.message : 'Error de comunicación con TC-LAB');
+        })
+        .finally(() => setLabCertificationLoading(false));
+    };
+  }, [activeTab, selectedForOperation]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const target = Array.isArray(selectedForOperation) ? null : selectedForOperation;
+    const seriesId = String(target?.seriesId || target?.all_dbIds?.[0] || '').trim();
+    if (!seriesId || activeTab !== 'diagnostico') {
+      setLabCertification(null);
+      setLabCertificationError(null);
+      setLabCertificationLoading(false);
+      return;
+    }
+    setLabCertificationLoading(true);
+    setLabCertificationError(null);
+    const params = new URLSearchParams({ seriesId, gate: 'INITIAL_DIAGNOSTIC' });
+    void apiFetch(`/api/v1/workshop/lab-certification?${params}`)
+      .then(async (res) => {
+        const data = (await res.json().catch(() => ({}))) as LabValidationResult & { error?: string };
+        if (!res.ok) throw new Error(data?.error || 'No se pudo consultar TC-LAB');
+        if (!cancelled) setLabCertification(data);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setLabCertification(null);
+          setLabCertificationError(
+            err instanceof Error ? err.message : 'Error de comunicación con TC-LAB',
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLabCertificationLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, selectedForOperation]);
+
+  const refreshLabBatch = useMemo(() => {
+    return () => {
+      if (!Array.isArray(selectedForOperation) || activeTab !== 'diagnostico') return;
+      const seriesIds = selectedForOperation
+        .map((item) => String(item.seriesId || item.all_dbIds?.[0] || '').trim())
+        .filter(Boolean);
+      if (seriesIds.length === 0) return;
+      setLabBatchLoading(true);
+      setLabBatchError(null);
+      void apiFetch('/api/v1/workshop/lab-certification/batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ series_ids: seriesIds, gate: 'INITIAL_DIAGNOSTIC' }),
+      })
+        .then(async (res) => {
+          const data = (await res.json().catch(() => ({}))) as LabBatchSummary & { error?: string };
+          if (!res.ok) throw new Error(data?.error || 'No se pudo consultar TC-LAB');
+          setLabBatch(data);
+        })
+        .catch((err) => {
+          setLabBatch(null);
+          setLabBatchError(err instanceof Error ? err.message : 'Error de comunicación con TC-LAB');
+        })
+        .finally(() => setLabBatchLoading(false));
+    };
+  }, [activeTab, selectedForOperation]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!Array.isArray(selectedForOperation) || activeTab !== 'diagnostico') {
+      setLabBatch(null);
+      setLabBatchError(null);
+      setLabBatchLoading(false);
+      return;
+    }
+    const seriesIds = selectedForOperation
+      .map((item) => String(item.seriesId || item.all_dbIds?.[0] || '').trim())
+      .filter(Boolean);
+    if (seriesIds.length === 0) {
+      setLabBatch(null);
+      return;
+    }
+    setLabBatchLoading(true);
+    setLabBatchError(null);
+    void apiFetch('/api/v1/workshop/lab-certification/batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ series_ids: seriesIds, gate: 'INITIAL_DIAGNOSTIC' }),
+    })
+      .then(async (res) => {
+        const data = (await res.json().catch(() => ({}))) as LabBatchSummary & { error?: string };
+        if (!res.ok) throw new Error(data?.error || 'No se pudo consultar TC-LAB');
+        if (!cancelled) setLabBatch(data);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setLabBatch(null);
+          setLabBatchError(err instanceof Error ? err.message : 'Error de comunicación con TC-LAB');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLabBatchLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, selectedForOperation]);
 
   useEffect(() => {
     let cancelled = false;
@@ -533,6 +722,112 @@ export const OperationDrawer = memo(function OperationDrawer({
       String(selectedForOperation.marca || '')
     );
   }, [activeTab, selectedForOperation]);
+
+  const claroQcLoteInput = useMemo(() => {
+    if (!selectedForOperation || Array.isArray(selectedForOperation)) return null;
+    const item = selectedForOperation;
+    return {
+      sn: String(item.sn || ''),
+      all_sns: Array.isArray(item.all_sns)
+        ? item.all_sns.map((s: string) => String(s || ''))
+        : [],
+      series_sap_by_sn: item.series_sap_by_sn as Record<string, string | null> | undefined,
+      passed_repair: Boolean(item.passed_repair),
+      passed_reacond: Boolean(item.passed_reacond),
+      current_repairs: Array.isArray(item.current_repairs)
+        ? item.current_repairs.map(String).filter(Boolean)
+        : [],
+      current_reacondicionado: Array.isArray(item.current_reacondicionado)
+        ? item.current_reacondicionado.map(String).filter(Boolean)
+        : [],
+      reparacionLabel: String(item.reparacionLabel || ''),
+      reacondicionadoLabel: String(item.reacondicionadoLabel || ''),
+      pending_repair_ids:
+        activeTab === 'qc' ? selectedDiagnostics.map(String).filter(Boolean) : [],
+    };
+  }, [activeTab, selectedDiagnostics, selectedForOperation]);
+
+  const claroLoteTreatment = useMemo(() => {
+    if (!claroQcLoteInput) return null;
+    return resolveClaroLoteTreatment(claroQcLoteInput);
+  }, [claroQcLoteInput]);
+
+  const claroLoteSerial = useMemo(() => {
+    if (!claroQcLoteInput) return '';
+    return resolveSapBarcodeSerial(claroQcLoteInput);
+  }, [claroQcLoteInput]);
+
+  const canPrintClaroLoteLabel = useMemo(() => {
+    if (activeTab !== 'qc' || !claroQcLoteInput) return false;
+    return Boolean(claroLoteTreatment && claroLoteSerial);
+  }, [activeTab, claroQcLoteInput, claroLoteSerial, claroLoteTreatment]);
+
+  const claroLotePrintBlockReason = useMemo(() => {
+    if (activeTab !== 'qc' || !claroQcLoteInput) return null;
+    return explainClaroLotePrintBlock({
+      treatment: claroLoteTreatment,
+      serial: claroLoteSerial,
+    });
+  }, [activeTab, claroQcLoteInput, claroLoteSerial, claroLoteTreatment]);
+
+  const drawerTscPrintBlockReason = useMemo(() => {
+    if (activeTab !== 'qc') return null;
+    if (qcTscLabelKind === 'lote_manual') {
+      return explainManualLoteInvalid(qcManualLote);
+    }
+    return claroLotePrintBlockReason;
+  }, [activeTab, claroLotePrintBlockReason, qcManualLote, qcTscLabelKind]);
+
+  const drawerTscCanPrint = useMemo(() => {
+    if (activeTab !== 'qc') return false;
+    if (qcTscLabelKind === 'lote_manual') return isValidManualLoteCode(qcManualLote);
+    return canPrintClaroLoteLabel;
+  }, [activeTab, canPrintClaroLoteLabel, qcManualLote, qcTscLabelKind]);
+
+  const handleDrawerQcTscPrint = async () => {
+    if (qcTscLabelKind === 'lote_manual') {
+      try {
+        const printed = await printClaroManualBatchLabels(qcManualLote, 1, {
+          onInvalid: (msg) => notify.warning('Lote inválido', { description: msg }),
+          onBarcodeError: () => notify.error('No se pudo generar el código de barras.'),
+        });
+        if (printed > 0) notify.success('Etiqueta ST-CLARO enviada a impresión');
+      } catch (err) {
+        console.error(err);
+        notify.error('Error al imprimir etiqueta de lote');
+      }
+      return;
+    }
+    await handlePrintClaroLoteLabel();
+  };
+
+  const handlePrintClaroLoteLabel = async () => {
+    if (!claroQcLoteInput) return;
+    try {
+      await printClaroQcLoteLabel(
+        claroQcLoteInput,
+        {
+          onEmpty: () =>
+            notify.warning('Sin serie para código de barras', {
+              description: 'Capture S1–S4 o verifique integración SAP.',
+            }),
+          onMissingTreatment: () =>
+            notify.warning('Sin tratamiento RC/RP', {
+              description:
+                'El historial del equipo debe mostrar RC (reacondicionado) o RP (reparación) antes de imprimir la etiqueta de lote.',
+            }),
+          onMissingSapSerial: () =>
+            notify.warning('Serie sin Validado SAP', {
+              description: 'Se imprimirá la mejor serie disponible; confirme con el G985 si aplica.',
+            }),
+          onBarcodeError: () => notify.error('No se pudo generar el código de barras.'),
+        },
+      );
+    } catch (err) {
+      console.error(err);
+      notify.error('Error al imprimir etiqueta de lote');
+    }
+  };
 
   const handlePrintKaonLabel = async () => {
     if (!selectedForOperation || Array.isArray(selectedForOperation)) return;
@@ -894,6 +1189,24 @@ export const OperationDrawer = memo(function OperationDrawer({
                 </div>
               ) : null}
 
+              {activeTab === 'diagnostico' && !Array.isArray(selectedForOperation) ? (
+                <LabCertificationStatus
+                  loading={labCertificationLoading}
+                  error={labCertificationError}
+                  result={labCertification}
+                  onRefresh={refreshLabCertification}
+                />
+              ) : null}
+
+              {activeTab === 'diagnostico' && Array.isArray(selectedForOperation) ? (
+                <LabCertificationBatchStatus
+                  loading={labBatchLoading}
+                  error={labBatchError}
+                  summary={labBatch}
+                  onRefresh={refreshLabBatch}
+                />
+              ) : null}
+
               {/* 2. CLASIFICACIÓN COSMÉTICA */}
               {activeTab === 'diagnostico' ? (
                 <div className="bg-white p-3 rounded-xl shadow-sm border border-slate-200 transition-all">
@@ -1157,7 +1470,19 @@ export const OperationDrawer = memo(function OperationDrawer({
                     <Activity className="w-4 h-4" />
                     Detalle de Control de Calidad
                   </h4>
-                  <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+                  <div className="flex flex-col items-stretch gap-2 flex-shrink-0 w-full sm:max-w-md sm:ml-auto">
+                    <ClaroTscPrintControls
+                      labelKind={qcTscLabelKind}
+                      onLabelKindChange={setQcTscLabelKind}
+                      manualLote={qcManualLote}
+                      onManualLoteChange={setQcManualLote}
+                      printCount={1}
+                      canPrint={drawerTscCanPrint}
+                      blockReason={drawerTscPrintBlockReason}
+                      onPrint={() => void handleDrawerQcTscPrint()}
+                      selectionCount={1}
+                    />
+                    <div className="flex flex-wrap items-center justify-end gap-2">
                     {canPrintKaonLabel ? (
                       <button
                         type="button"
@@ -1169,7 +1494,7 @@ export const OperationDrawer = memo(function OperationDrawer({
                         title="Imprimir label del equipo (CG-2200 / CG-3000)"
                       >
                         <Printer className="w-3.5 h-3.5" />
-                        Imprimir label
+                        Label KAON
                       </button>
                     ) : null}
                     <button
@@ -1185,6 +1510,7 @@ export const OperationDrawer = memo(function OperationDrawer({
                     >
                       Marcar Todos SÍ
                     </button>
+                    </div>
                   </div>
                 </div>
                   
@@ -1387,6 +1713,13 @@ export const OperationDrawer = memo(function OperationDrawer({
                 </div>
               </div>
 
+              {labDiagnosticExitBlocked ? (
+                <p className="text-[13px] font-bold text-red-800 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-2 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{labDiagnosticExitBlocked}</span>
+                </p>
+              ) : null}
+
               <div className="flex gap-2">
               <Button 
                 variant="outline" 
@@ -1407,9 +1740,11 @@ export const OperationDrawer = memo(function OperationDrawer({
                 variant="primary" 
                 className="flex-[2] h-11 font-black uppercase tracking-wide text-sm bg-[#181c3a] shadow-md" 
                 disabled={
-                  loading || 
-                  !diagnosticResult || 
+                  loading ||
+                  operateSubmitting ||
+                  !diagnosticResult ||
                   repairOutcomeBlocked ||
+                  Boolean(labDiagnosticExitBlocked) ||
                   (activeTab === 'diagnostico' && (!cosmeticClass || !labelStatus || selectedDiagnostics.length === 0)) ||
                   (diagnosticResult === 'l3' &&
                     activeTab !== 'diagnostico' &&
@@ -1419,7 +1754,11 @@ export const OperationDrawer = memo(function OperationDrawer({
                 }
                 onClick={handleCompleteOperation}
               >
-                {loading ? <Loader2 className="animate-spin w-4 h-4" /> : `Guardar ${activeTab === 'diagnostico' ? 'diagnóstico' : activeTab === 'reparacion' ? 'reparación' : 'operación'}`}
+                {operateSubmitting ? (
+                  <Loader2 className="animate-spin w-4 h-4" />
+                ) : (
+                  `Guardar ${activeTab === 'diagnostico' ? 'diagnóstico' : activeTab === 'reparacion' ? 'reparación' : 'operación'}`
+                )}
               </Button>
             </div>
             </div>

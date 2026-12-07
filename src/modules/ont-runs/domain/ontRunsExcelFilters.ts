@@ -80,14 +80,18 @@ export function matchesOntRunExcelFilters(
   for (const col of ONT_RUN_EXCEL_FILTER_COLS) {
     if (except && col === except) continue;
     const sel = filters[col];
-    if (sel == null) continue;
+    if (sel == null || sel.size === 0) continue;
     if (!sel.has(ontRunExcelCellValue(entry, col))) return false;
   }
   return true;
 }
 
+export function isOntRunExcelColumnFilterActive(sel: ExcelFilterSelection): boolean {
+  return sel != null && sel.size > 0;
+}
+
 export function hasActiveOntRunExcelFilters(filters: OntRunExcelFilters): boolean {
-  return ONT_RUN_EXCEL_FILTER_COLS.some((col) => filters[col] != null);
+  return ONT_RUN_EXCEL_FILTER_COLS.some((col) => isOntRunExcelColumnFilterActive(filters[col]));
 }
 
 export function filterOntRunEntriesByExcel(

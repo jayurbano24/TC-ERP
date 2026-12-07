@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
@@ -19,8 +19,8 @@ import {
   LockOpen,
   ClipboardList,
 } from 'lucide-react';
-import { apiFetch, readApiJson } from '@/lib/http/apiFetch';
 import { PREDIAGNOSTICO_BATCH_MAX } from '@/modules/backoffice/prediagnostico/batchSelection';
+import { usePxBoxSavedPrediagFlags } from '../../hooks/usePxBoxSavedPrediagFlags';
 import { PxBoxPrediagnosticoPanel, type PxPrediagnosticoBatch } from './PxBoxPrediagnosticoPanel';
 import {
   canClosePxBox,
@@ -39,6 +39,7 @@ import {
   validateSerialLength,
 } from '@/shared/validation/serialDigitRules';
 import type { PxRejectedSerialScan } from '@/modules/recepcion/client/pxCapture';
+import { PX_SCAN_FORM_ATTR } from '@/modules/recepcion/application/px/pxScanDestination';
 
 export const PxBoxDetailView = (props: any) => {
   const {
@@ -51,13 +52,12 @@ export const PxBoxDetailView = (props: any) => {
     lastSavedAt, progressPct, received, scannedSerialUpperSet,
     scannedSeries, setCurrentEntry, setCurrentScans, systemModels,
     systemTechnologies, targetBox, totalExpected,
-    useIncrementalCapture, guideData,
+    useIncrementalCapture, guideData, refreshPrediagReadiness,
   } = props;
   const rejected = boxMeta?.rejected_count ?? 0;
 
   const [prediagBatch, setPrediagBatch] = useState<PxPrediagnosticoBatch | null>(null);
   const [prediagPick, setPrediagPick] = useState<Set<string>>(new Set());
-  const [savedPrediagEquipment, setSavedPrediagEquipment] = useState<Set<string>>(new Set());
 
   const boxLotContext = useMemo(() => {
     type MetaLot = {
@@ -106,12 +106,21 @@ export const PxBoxDetailView = (props: any) => {
       systemTechnologies.find((t: { name?: string }) => t.name === techNameHint);
     const techId = tech?.id || model?.technology_id || '';
 
+    const digitRulesSource =
+      model && modelHasDigitRules(model)
+        ? model
+        : tech && modelHasDigitRules(tech)
+          ? tech
+          : model ?? tech ?? null;
+
     return {
       techId: techId || '',
       brandId: brandId || '',
       modelId: modelId || '',
       techName: tech?.name || techNameHint,
       modelName: model?.name || modelNameHint,
+      catalogModel: model,
+      digitRulesSource,
     };
   }, [boxItems, targetBox, systemModels, systemTechnologies, boxMeta]);
 
@@ -123,32 +132,17 @@ export const PxBoxDetailView = (props: any) => {
     [boxScannedSeries]
   );
 
-  const refreshSavedPrediag = useCallback(async () => {
-    if (!useIncrementalCapture || equipmentIdsInBox.length === 0) {
-      setSavedPrediagEquipment(new Set());
-      return;
-    }
-    const ctx = boxLotContext;
-    if (!ctx.modelId) return;
-    const params = new URLSearchParams({
-      equipmentIds: equipmentIdsInBox.slice(0, 200).join(','),
-    });
-    if (ctx.techId) params.set('techId', ctx.techId);
-    if (ctx.brandId) params.set('brandId', ctx.brandId);
-    params.set('modelId', ctx.modelId);
-    try {
-      const res = await apiFetch(`/api/v1/recepcion/px/prediagnostico?${params}`, { cache: 'no-store' });
-      const body = await readApiJson<{ savedEquipmentIds?: string[] }>(res);
-      if (!res.ok) return;
-      setSavedPrediagEquipment(new Set(body.savedEquipmentIds || []));
-    } catch {
-      setSavedPrediagEquipment(new Set());
-    }
-  }, [useIncrementalCapture, equipmentIdsInBox, boxLotContext]);
-
-  useEffect(() => {
-    void refreshSavedPrediag();
-  }, [refreshSavedPrediag]);
+  const { savedEquipmentIds: savedPrediagEquipment, refresh: refreshSavedPrediag } =
+    usePxBoxSavedPrediagFlags(
+      useIncrementalCapture,
+      equipmentIdsInBox,
+      {
+        techId: boxLotContext.techId,
+        brandId: boxLotContext.brandId,
+        modelId: boxLotContext.modelId,
+      },
+      String(targetBox ?? ''),
+    );
 
   const canPrediagRow = (row: { equipmentId?: string }) =>
     Boolean(useIncrementalCapture && row.equipmentId && !row.equipmentId.startsWith('pending-'));
@@ -545,12 +539,21 @@ export const PxBoxDetailView = (props: any) => {
                     return;
                   }
                   handleAddSN_PX(e);
-                }} className="flex flex-col gap-5">
+                }}
+                className="flex flex-col gap-5"
+                {...(useIncrementalCapture && incrementalReceptionId && boxMeta?.id
+                  ? {
+                      [PX_SCAN_FORM_ATTR.receptionId]: incrementalReceptionId,
+                      [PX_SCAN_FORM_ATTR.boxCode]: targetBox,
+                      [PX_SCAN_FORM_ATTR.boxId]: boxMeta.id,
+                    }
+                  : {})}
+              >
                   {(() => {
                     const lastItem = boxItems[boxItems.length - 1];
-                    const model = lastItem
-                      ? systemModels.find((m: any) => m.name === lastItem.modelo)
-                      : null;
+                    const model =
+                      boxLotContext.digitRulesSource ||
+                      (lastItem ? systemModels.find((m: any) => m.name === lastItem.modelo) : null);
                     const digitRules = resolveModelDigitRules(model);
                     const expectedScans = lastItem
                       ? digitRules.seriesCount ||
@@ -738,6 +741,7 @@ export const PxBoxDetailView = (props: any) => {
                     setPrediagBatch(null);
                     setPrediagPick(new Set());
                     void refreshSavedPrediag();
+                    void refreshPrediagReadiness?.();
                   }}
                 />
               ) : null}

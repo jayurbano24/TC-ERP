@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { collectCpeRowsFromRun, prepareRunForCertificatePrint } from './enrichCertificateSheetForPrint';
+import {
+  collectCpeRowsFromRun,
+  filterEmtaSheetRowsForPrint,
+  normalizeEmtaParamRowsForPrint,
+  prepareRunForCertificatePrint,
+} from './enrichCertificateSheetForPrint';
+import { filterEmtaPage1Params } from './emtaCertificateDeduplication';
 import type { OntRun } from './types';
 
 const baseRun: OntRun = {
@@ -77,5 +83,82 @@ describe('prepareRunForCertificatePrint', () => {
     expect(rows.some((r) => r.section === 'DOCSIS')).toBe(true);
     expect(Array.isArray(sheet.ds_rows)).toBe(true);
     expect((sheet.ds_rows as unknown[]).length).toBe(1);
+  });
+
+  it('EMTA: quita filas LECTURA duplicadas del enrich cuando hay sheet del certificador', () => {
+    const filtered = filterEmtaSheetRowsForPrint([
+      {
+        section: 'RF / CABLEMODEM',
+        name: 'Estado DOCSIS',
+        read: 'Docsis 3.1 · Permitido',
+        expected: 'uno de: operational',
+        state: 'No',
+      },
+      {
+        section: 'IDENTIFICACIÓN',
+        name: 'Marca / Modelo',
+        read: 'KAON CG-3000',
+        expected: '—',
+        state: 'LECTURA',
+      },
+    ]);
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0].name).toBe('Estado DOCSIS');
+  });
+
+  it('EMTA: DOCSIS operacional con lectura operativa → PERMITIDO', () => {
+    const fixed = normalizeEmtaParamRowsForPrint([
+      {
+        section: 'DOCSIS',
+        name: 'DOCSIS Operacional',
+        read: 'DOCSIS Operacional',
+        expected: 'Permitido',
+        state: 'No',
+      },
+    ]);
+    expect(fixed[0].state).toBe('PERMITIDO');
+  });
+
+  it('EMTA: deduplica SN TRAZABILIDAD vs IDENTIFICACIÓN y quita bloque enrich', () => {
+    const filtered = filterEmtaPage1Params(
+      [
+        { section: 'TRAZABILIDAD', name: 'SN', read: 'ABC', expected: '—', state: 'LECTURA' },
+        { section: 'IDENTIFICACIÓN', name: 'SN', read: 'ABC', expected: '—', state: 'LECTURA' },
+        { section: 'RF / CABLEMODEM', name: 'Estado DOCSIS', read: 'Permitido', expected: 'ok', state: 'PERMITIDO' },
+        { section: 'DOCSIS', name: 'Estado DOCSIS', read: 'Permitido', expected: '—', state: 'LECTURA' },
+      ],
+      {},
+      { ds_rows: [{ channel: 1 }] }
+    );
+    expect(filtered.filter((r) => r.name === 'SN')).toHaveLength(1);
+    expect(filtered[0].section).toBe('TRAZABILIDAD');
+    expect(filtered.some((r) => r.section === 'IDENTIFICACIÓN')).toBe(false);
+    expect(filtered.some((r) => r.section === 'DOCSIS')).toBe(false);
+  });
+
+  it('EMTA: lectura NO_MEDIDO no debe quedar en No', () => {
+    const fixed = normalizeEmtaParamRowsForPrint([
+      {
+        section: 'RF / CABLEMODEM',
+        name: 'DS Uncorrectables_Delta',
+        read: 'NO_MEDIDO',
+        expected: '≤ 10',
+        state: 'No',
+      },
+    ]);
+    expect(fixed[0].state).toBe('NO_MEDIDO');
+  });
+
+  it('EMTA TC-0745: Estado DOCSIS · Permitido no debe quedar en No', () => {
+    const fixed = normalizeEmtaParamRowsForPrint([
+      {
+        section: 'RF / CABLEMODEM',
+        name: 'Estado DOCSIS',
+        read: 'Docsis 3.1 · Permitido',
+        expected: 'uno de: operational, online, operacional',
+        state: 'No',
+      },
+    ]);
+    expect(fixed[0].state).toBe('PERMITIDO');
   });
 });

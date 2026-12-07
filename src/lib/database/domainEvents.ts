@@ -104,12 +104,17 @@ async function emitDomainEventWithClient(
     auditLogId?: string | null;
   }
 ) {
+  const correlationText =
+    params.correlationId === null || params.correlationId === undefined
+      ? null
+      : String(params.correlationId);
+
   const { data, error } = await supabase.rpc('emit_domain_event', {
     p_event_type: params.eventType,
     p_aggregate_type: params.aggregateType,
     p_aggregate_id: params.aggregateId,
     p_payload: params.payload ?? {},
-    p_correlation_id: params.correlationId ?? null,
+    p_correlation_id: correlationText,
     p_source: params.source ?? DOMAIN_EVENT_SOURCE.CAC_BACKOFFICE,
     p_actor_label: params.actorLabel ?? null,
     p_audit_log_id: params.auditLogId ?? null,

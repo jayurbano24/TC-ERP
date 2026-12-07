@@ -1,5 +1,6 @@
 import type { PxManifestItem, PxScannedSeries } from '../types/reception.types';
 import { resolvePxBoxLimit, BATCH_LIMITS } from '@/shared/constants/batchLimits';
+import { formatPxPrediagFinalizeBlock } from '@/modules/backoffice/prediagnostico/warehousePrediagGate';
 
 export type PxBoxStats = {
   lots: PxManifestItem[];
@@ -166,6 +167,25 @@ export function validatePxIncrementalFinalizeReadiness(
   );
 
   return { ok: true, boxCodes, totalCaptured };
+}
+
+export type PxPrediagFinalizeGate = {
+  missingCount: number;
+  sampleSerials: string[];
+};
+
+/** Bloquea finalizar a bodega si hay equipos activos sin pre-diagnóstico. */
+export function applyPxPrediagFinalizeGate<T extends { ok: true } | { ok: false; reason: string }>(
+  base: T,
+  prediag: PxPrediagFinalizeGate | null | undefined,
+): T | { ok: false; reason: string } {
+  if (!base.ok) return base;
+  if (!prediag || prediag.missingCount <= 0) return base;
+
+  return {
+    ok: false,
+    reason: formatPxPrediagFinalizeBlock(prediag.missingCount, prediag.sampleSerials),
+  };
 }
 
 export function canCreateNewPxBox(

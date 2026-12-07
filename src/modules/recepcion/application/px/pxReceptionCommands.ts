@@ -9,6 +9,20 @@ import {
 import type { PxReceptionCommandContext } from './pxCommandTypes';
 
 const LEGACY_STORAGE_KEY = 'tc_erp_px_reception_state';
+const UI_PREFS_KEY = 'tc_erp_px_ui_prefs';
+
+function clearPersistedSelectedBoxForScan(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = localStorage.getItem(UI_PREFS_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as { selectedBoxForScan?: string | null };
+    if (!parsed.selectedBoxForScan) return;
+    localStorage.setItem(UI_PREFS_KEY, JSON.stringify({ ...parsed, selectedBoxForScan: null }));
+  } catch {
+    /* ignore */
+  }
+}
 
 export async function executeStartReception(ctx: PxReceptionCommandContext): Promise<boolean> {
   const result = await joinOrStartPxReceptionApi({
@@ -24,12 +38,20 @@ export async function executeStartReception(ctx: PxReceptionCommandContext): Pro
   return true;
 }
 
+export type PxResumeReceptionContext = Pick<PxReceptionCommandContext, 'session' | 'setIsReceptionStarted'> & {
+  setSelectedBoxForScan?: (value: string | null) => void;
+  setCurrentScans?: (value: string[]) => void;
+};
+
 export async function executeResumeReception(
-  ctx: Pick<PxReceptionCommandContext, 'session' | 'setIsReceptionStarted'>,
-  receptionId: string
+  ctx: PxResumeReceptionContext,
+  receptionId: string,
 ): Promise<void> {
   const ok = await ctx.session.switchReception(receptionId);
   if (!ok) throw new Error('Recepción no encontrada o no reanudable');
+  ctx.setSelectedBoxForScan?.(null);
+  ctx.setCurrentScans?.(['', '', '', '']);
+  clearPersistedSelectedBoxForScan();
   ctx.setIsReceptionStarted(true);
 }
 

@@ -166,6 +166,7 @@ export default function ReceptionsPage() {
     currentUserFullName,
     systemBrands,
     systemModels,
+    systemTechnologies,
     onHistoryRefresh: refreshHistory,
   });
 
@@ -431,6 +432,8 @@ export default function ReceptionsPage() {
           onSaveHeaderIncremental={pxIncremental.onSaveHeaderIncremental}
           onDeleteEquipmentIncremental={pxIncremental.onDeleteEquipmentIncremental}
           onDeleteBoxIncremental={pxIncremental.onDeleteBoxIncremental}
+          prediagGate={pxIncremental.prediagGate}
+          refreshPrediagReadiness={pxIncremental.refreshPrediagReadiness}
           lastSavedAt={pxIncremental.lastSyncedAt || pxState.lastSavedAt}
         />
       )}

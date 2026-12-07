@@ -1,122 +1,98 @@
-# TC-ERP — Final Stabilization & Production Release Report
+# TC-ERP — Stabilization & Release Report (SSOT)
 
-**Fecha cierre operativo:** 2026-12-06 (GT) / 2026-12-07T02:06Z  
+**Objetivo de línea base:** **STABLE BASELINE 1.0** (interna) — CAC + AUTH + CRON cerrados; Taller/QC en **RELEASE 04** (hotfix QC integrado en rama, sin promote prod).
+
 **Producción Supabase:** `gpvocfptmsskgfpacadl`  
-**Producción Web (Vercel):** `tc-erp` → `https://tc-erp.vercel.app`  
-**Git `main` productivo:** `ce557962b1b2546c7ea0bd8a27bc23876ae25520` (AUTH-01) · CAC merge `36f45c6` · RC1 tip `30de60f`  
-**Alcance excluido (confirmado):** D1/KPI catalog, RC2, Security Hardening `871bb95`, rotación `CRON_SECRET`, DDL adicional en prod.
+**Web canónica:** `tc-erp` → [tc-erp.vercel.app](https://tc-erp.vercel.app)  
+**`main` productivo (web):** `213672b` (docs) · código app AUTH @ `ce557962b1b2546c7ea0bd8a27bc23876ae25520` en historial de release 02  
+**Deployment producción activo:** `dpl_G5XjmwwbD7byNbS1YfXf32Bo8cWd` (`tc-i92x1d76q`) — **sin** hotfix QC `4a10683`
+
+**Fuera de alcance:** D1, RC2, D2, Security Hardening, rotación `CRON_SECRET`, DDL nuevo en prod.
 
 ---
 
-## 1. Dictamen por release (rollback independiente)
+## 1. Estado vigente por incidente (única tabla autoritativa)
 
-| Release | Artefacto | Deployment producción | Dictamen | Rollback web |
-|---|---|---|---|---|
-| **01 — CAC** | Merge `fix/cac-classify-structured-failure` → `main` @ `36f45c6` (`30de60f`) | `dpl_5hFU1om3BS8XemvvQU6r5ZmdQq98` (`tc-dc5cb1q4x`) | **CLOSED** | Promote `dpl_5hFU1om3BS8XemvvQU6r5ZmdQq98` o anterior `dpl_9emmWFiHta84avXVok8f2rM8fKPe` sin tocar BD |
-| **02 — AUTH-01** | Cherry-pick `d3c195a` → `a3c67bc`, `6fdf694` → `ce55796` | `dpl_G5XjmwwbD7byNbS1YfXf32Bo8cWd` (`tc-i92x1d76q`) · alias activo | **CLOSED** | Promote `dpl_5hFU1om3BS8XemvvQU6r5ZmdQq98` (solo AUTH) o `dpl_9emmWFiHta84avXVok8f2rM8fKPe` |
-| **03 — CRON-01** | Cron Jobs clones Vercel | `tc-erp` 6 crons intactos | **PARTIAL** | Re-habilitar crons en clones si se requiere rollback operativo (no afecta `tc-erp`) |
-| **Taller/QC T1** | Monitoreo + hotfix QC `4a10683` | Prod web **no** contiene `4a10683` (solo rama `hotfix/workshop-qc-current-status`) | **PARTIAL** | N/A hasta promote QC hotfix |
+| ID | Estado | Evidencia resumida |
+|---|---|---|
+| **INC-CAC-01** | **CLOSED** | `316`/`317` en prod; web RC1+G3.5 @ merge `36f45c6` / `30de60f`; ledger OS 6 dígitos OK |
+| **INC-AUTH-01** | **CLOSED** | `ce55796`; G5 **9/9**; build PASS; prod alias AUTH deployment |
+| **INC-CRON-01** | **CLOSED** | Crons **off** Dashboard: `tc-erp-wfgw`, `tc-erp-rnqo`, `tc-erp-pxww`; **`tc-erp`** 6 crons; `outbox_event PENDING = 0`; 401 `/api/internal/*` **0** (30m post-cierre GT 2026-12-06) |
+| **Taller/QC P1 + hotfix** | **PARTIAL** | Ventana T0–T1 idempotencia P1: **1033** auditorías Taller; hotfix `4a10683` **no** en prod; RC integración `release/04-workshop-qc-integration` @ `09de193` (QA only) |
 
-### Dictamen global
-**CERTIFIED WITH GAPS:** CAC web + AUTH-01 en producción con gates previos y smoke post-deploy. CRON-01 y cierre Taller/QC T1 requieren acciones/evidencia pendientes (sección 5–6).
-
----
-
-## 2. RELEASE 01 — CAC (`316`/`317` + RC1 G3.5)
-
-### Git / deploy
-- `git push origin fix/cac-classify-structured-failure` (`4b4e313..30de60f`).
-- `git merge --no-ff fix/cac-classify-structured-failure` en `main` → `36f45c6`.
-- `git push origin main` → Vercel Production **`dpl_5hFU1om3BS8XemvvQU6r5ZmdQq98`** (Ready).
-
-### BD — reconciliación READ ONLY (sin re-ejecutar migraciones)
-| Check | Resultado |
-|---|---|
-| `format_service_order_label(100000)` | `TC-100000` |
-| `max(os_number)` | `100031` |
-| OS 6 dígitos (`os_number >= 100000`) | `2` (`TC-100030`, `TC-100031`) |
-| `format_service_order_label` en catálogo | presente (`fn_count = 1`) |
-| `outbox_event` `PENDING` | `0` |
-
-**G3.5:** Certificación previa aislada (SQL, HTTP 11/11, Playwright 12/12, fullstack 37/37, build 108/108) — sin regresión declarada en promote web.
+**Dictamen global:** **CERTIFIED WITH GAPS** → objetivo **STABLE** tras RELEASE 04 promote aprobado.
 
 ---
 
-## 3. RELEASE 02 — AUTH-01 (`a3c67bc` + `ce55796`)
+## 2. Release Gate final (STABLE BASELINE 1.0)
 
-### Git / deploy
-- Cherry-pick limpio sobre `main` post-CAC.
-- `git push origin main` (`36f45c6..ce55796`).
-- Production alias → **`dpl_G5XjmwwbD7byNbS1YfXf32Bo8cWd`** (middleware ~113.55KB vs ~109.2KB pre-AUTH).
-
-### Verificación post-merge (local @ `ce55796`)
-| Gate | Resultado |
-|---|---|
-| Vitest `authG5Certification` + `sessionRecovery` + `authCookieNamespace` | **11/11 PASS** |
-| `npx tsx scripts/qa/auth-g5-scenarios.mts` | **9/9 PASS** |
-| `npm run build` | **PASS** |
-
-### Smoke producción (sin credenciales)
-| Endpoint | HTTP |
-|---|---|
-| `GET /api/health` | **200** |
-| `GET /api/internal/outbox-publish` (sin `CRON_SECRET`) | **401** (esperado) |
-
-**Smoke login/logout/tabs en browser:** no automatizado en esta ventana; comportamiento cubierto por G5 9/9 pre-deploy.
+| # | Criterio | Estado |
+|---|---|---|
+| 1 | Informe sin contradicciones ni estados vigentes duplicados | **PASS** (este documento SSOT) |
+| 2 | Commit documental CRON-01 consolidado en `main` | **PASS** (sesión RELEASE 04) |
+| 3 | Hotfix `4a10683` integrado y certificado (rama QA) | **PASS** cherry-pick `09de193`; prod **NO** |
+| 4 | Regresión integral aprobada | **PARTIAL** — unit/build workshop+AUTH PASS; gates aislados CAC/PX/Playwright no re-ejecutados en esta ventana |
+| 5 | Deployment productivo desde commit limpio | **PENDING** — NO-GO deploy hasta aprobación |
+| 6 | Smoke productivo Taller/QC post-hotfix | **PENDING** |
+| 7 | Monitoreo posterior al hotfix | **PENDING** |
+| 8 | Baseline estable documentado | **PASS** ([RELEASE-04 gate](./TC-ERP-RELEASE-04-WORKSHOP-QC-GATE.md)) |
 
 ---
 
-## 4. RELEASE 03 — CRON-01
+## 3. RELEASE 03 — CRON-01 (cierre documental)
 
-### Estado proyectos
-| Proyecto | Tráfico operativo legítimo | Crons en `vercel.json` del deploy activo | Acción |
+| Proyecto | Crons en manifest deploy | Scheduler Dashboard | Tráfico legítimo |
 |---|---|---|---|
-| `tc-erp` | **Sí** | 6 activos | **Sin cambios** |
-| `tc-erp-wfgw` | No | Config aún lista 6 paths | Crons **deshabilitados en Dashboard** (confirmación usuario) |
-| `tc-erp-rnqo` | No | 6 paths en inspect JSON | **Pendiente:** deshabilitar Cron Jobs en Dashboard |
-| `tc-erp-pxww` | No | 6 paths en inspect JSON | **Pendiente:** deshabilitar Cron Jobs en Dashboard |
+| `tc-erp` | 6 paths | **On** | **Sí** (canónico) |
+| `tc-erp-wfgw` | 6 paths (informativo) | **Off** | No |
+| `tc-erp-rnqo` | 6 paths (informativo) | **Off** (2026-12-06 GT) | No |
+| `tc-erp-pxww` | 6 paths (informativo) | **Off** (2026-12-06 GT) | No |
 
-### Métricas prod (últimos 30–60 min post-deploy AUTH)
-| Métrica | Valor |
+| Métrica prod (lectura) | Valor |
 |---|---|
-| `health_metric_samples` 401 en `/api/internal/*` (filtro meta) últimos 30m | **0** |
-| Muestreo `http_status` `/api/internal/outbox-publish` últimos 60m | ~50 eventos (~1/min, coherente con cron canónico `tc-erp`) |
 | `outbox_event` `PENDING` | **0** |
+| `401` en `/api/internal/*` (30m post-cierre clones) | **0** |
 
-**Dictamen CRON-01:** **PARTIAL** hasta desactivar crons en **`tc-erp-rnqo`** y **`tc-erp-pxww`** y revalidar 15 min sin picos anómalos de 401.
-
----
-
-## 5. Taller/QC — ventana T1
-
-| Parámetro | Valor |
-|---|---|
-| T0 | `2026-12-05T03:34:00Z` |
-| T1 (GT 06/12 21:34) | `2026-12-07T03:34:00Z` |
-| Corte al reporte | **Antes de T1** (~`2026-12-07T02:06Z`) |
-| `erp_audit_logs` módulo `Taller` post-T0 | **1033** |
-| Hotfix QC `4a10683` en `main`/prod | **No** (`git branch --contains 4a10683` → solo `hotfix/workshop-qc-current-status`) |
-
-**Dictamen Taller/QC:** **PARTIAL** — operación estable en auditoría post-T0 y sin outbox pendiente; **no** emitir **CLOSED** hasta (1) corte T1 completo y (2) SHA productivo con hotfix QC `4a10683` o liberación explícita documentada.
+*Nota:* desactivar Cron Jobs en Dashboard no borra entradas del `vercel.json` del artefacto; evita ejecución.
 
 ---
 
-## 6. Restricciones y riesgos residuales
+## 4. Taller/QC — ventanas de evidencia (separadas)
 
-- **BD `316`:** rollback del `GENERATED` legacy **prohibido** (`TC-100030`/`TC-100031` en prod).
-- **R1:** `tc-erp-rnqo` / `tc-erp-pxww` pueden reactivar ruido 401 hasta deshabilitar crons.
-- **R2:** QC UI guard de `4a10683` sigue ausente en prod pese al gran merge CAC (sin cherry-pick del hotfix).
-
----
-
-## 7. Historial de deployments (referencia)
-
-| Fase | Deployment ID | URL | `main` (aprox.) |
+| Ventana | Propósito | ¿Prueba hotfix `4a10683`? | Evidencia |
 |---|---|---|---|
-| Pre-release | `dpl_9emmWFiHta84avXVok8f2rM8fKPe` | rollback conjunto | `91a1bc8` |
-| Post CAC | `dpl_5hFU1om3BS8XemvvQU6r5ZmdQq98` | `tc-dc5cb1q4x` | `36f45c6` |
-| Post AUTH (actual) | `dpl_G5XjmwwbD7byNbS1YfXf32Bo8cWd` | `tc-i92x1d76q` | `ce55796` |
+| **T0–T1** (`2026-12-05T03:34Z` → `2026-12-07T03:34Z`) | Monitoreo idempotencia **P1** pre-hotfix | **No** | **1033** `erp_audit_logs` Taller; outbox `PENDING = 0` |
+| **Post-promote hotfix** (futuro) | Certificar QC UI + KPI + smoke prod | **Sí** | Pendiente RELEASE 04 FASE 5 |
+
+**Estado Taller/QC:** **PARTIAL** hasta promote `09de193` (o descendiente) y monitoreo post-deploy.
 
 ---
 
-**Firmado operativamente:** agente release TC-ERP · evidencia Supabase/Vercel/git en sesión 2026-12-06 GT.
+## 5. Rollback (sin violar `316`/`317`)
+
+| Alcance | Acción |
+|---|---|
+| Solo hotfix QC | Promote deployment pre-RELEASE-04 (`dpl_G5XjmwwbD7byNbS1YfXf32Bo8cWd`) |
+| AUTH | `dpl_5hFU1om3BS8XemvvQU6r5ZmdQq98` |
+| Completo pre-estabilización | `dpl_9emmWFiHta84avXVok8f2rM8fKPe` |
+| BD OS label | **No** revertir LPAD 5 dígitos |
+| CRON clones | **No** reactivar crons como rollback ordinario |
+
+---
+
+## 6. Historial cronológico (no usar como estado vigente)
+
+| Fecha (GT) | Hito |
+|---|---|
+| 2026-12-03 | Bloqueo numeración OS CAC (`TC-99999` ceiling) |
+| 2026-12-05 | Hotfix QC `4a10683` commit local; prod sin promote |
+| 2026-12-06 | RELEASE 01 CAC → `36f45c6` / `dpl_5hFU1om3BS8XemvvQU6r5ZmdQq98` |
+| 2026-12-06 | RELEASE 02 AUTH → `ce55796` / `dpl_G5XjmwwbD7byNbS1YfXf32Bo8cWd` |
+| 2026-12-06 | RELEASE 03 CRON clones off (`wfgw`, `rnqo`, `pxww`) → **CLOSED** |
+| 2026-12-06 | RELEASE 04 doc + rama `release/04-workshop-qc-integration` @ `09de193` (QA) |
+
+Detalle extendido releases 01–02: certificaciones G3.5/G5 en commits `30de60f`, `ce55796` y worktree aislado (archivado en git history / `INC-CAC-01-ROOT-CAUSE.md`, `INC-AUTH-01-ROOT-CAUSE.md`).
+
+---
+
+*Actualizado: RELEASE 04 FASE 1 — consolidación documental CRON-01. Evidencia operativa reportada por agente; verificación independiente pendiente donde se indica.*

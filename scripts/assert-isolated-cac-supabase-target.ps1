@@ -32,8 +32,8 @@ if ($text -notmatch '(?ms)\[api\][^\[]*?\r?\nport\s*=\s*54431\b') {
 if ($text -notmatch '(?ms)\[studio\][^\[]*?\r?\nport\s*=\s*54433\b') {
   throw 'Refusing: CAC isolated [studio] port must be 54433.'
 }
-if ($text -notmatch '(?ms)\[inbucket\][^\[]*?\r?\nport\s*=\s*54434\b') {
-  throw 'Refusing: CAC isolated [inbucket] port must be 54434.'
+if ($text -notmatch '(?ms)\[local_smtp\][^\[]*?\r?\nport\s*=\s*54434\b') {
+  throw 'Refusing: CAC isolated [local_smtp] port must be 54434.'
 }
 if ($text -notmatch '(?ms)shadow_port\s*=\s*54430\b') {
   throw 'Refusing: CAC isolated shadow_port must be 54430.'

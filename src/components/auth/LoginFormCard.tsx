@@ -73,6 +73,7 @@ export function LoginFormCard({
               autoFocus
               aria-invalid={Boolean(error)}
               disabled={loading}
+              suppressHydrationWarning
             />
           </div>
         </div>
@@ -111,6 +112,7 @@ export function LoginFormCard({
               autoComplete="current-password"
               aria-invalid={Boolean(error)}
               disabled={loading}
+              suppressHydrationWarning
             />
             <button
               type="button"

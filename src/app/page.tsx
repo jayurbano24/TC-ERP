@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   LoginBrand,
   LoginFooter,
@@ -39,7 +39,12 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(initialLoginErrorFromUrl);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const fromUrl = initialLoginErrorFromUrl();
+    if (fromUrl) setError(fromUrl);
+  }, []);
   const [mode, setMode] = useState<'login' | 'recover'>('login');
   const [recoverEmail, setRecoverEmail] = useState('');
   const [recoverLoading, setRecoverLoading] = useState(false);

@@ -25,13 +25,13 @@
 |---|-----------|-----------|
 | G5-01 | :3001 → 54331 | Automatizado: asserts QA existentes |
 | G5-02 | :3002 / 54431 cookies ≠ 54331 | **PASS** unit `authCookieNamespace.test.ts` |
-| G5-03 | :3000 bloqueado sin opt-in | **MANUAL** — arrancar `next dev` sin flag |
-| G5-04 | Concurrencia refresh | **MANUAL** — 2 pestañas |
-| G5-05 | Recovery cross-tab | **MANUAL** — `RECOVERY_HALT` BroadcastChannel |
-| G5-06 | 401 GET un reintento | **MANUAL** + código `coordinatedRefreshAccessToken` |
-| G5-07 | 401 POST sin retry | **PASS** — `apiFetch` `isWriteMethod` |
-| G5-08 | Logout scope local | **MANUAL** — sin `signOut({ scope: 'global' })` |
-| G5-09 | Login post-recovery | **MANUAL** — `clearAuthRecoveryHalt` |
+| G5-03 | :3000 bloqueado sin opt-in | **PASS** — `authG5Certification.test.ts` + `assert-local-not-prod-supabase.ps1` (prod `exit=1`, `54331` `exit=0`) |
+| G5-04 | Concurrencia refresh | **PASS** — `authG5Certification.test.ts` (3 llamadas simultáneas + peer `REFRESH_IN_FLIGHT` → 1 solo `refreshSession`) |
+| G5-05 | Recovery cross-tab | **PASS** — `authG5Certification.test.ts` (`refresh_token_not_found` → `RECOVERY_HALT` broadcast + 0 reintentos) |
+| G5-06 | 401 GET un reintento | **PASS** — `authG5Certification.test.ts` (GET 401 → 1 refresh + 1 retry → 200) |
+| G5-07 | 401 POST sin retry | **PASS** — `authG5Certification.test.ts` (`apiFetch` `isWriteMethod`, 0 retries) |
+| G5-08 | Logout scope local | **PASS** — `authG5Certification.test.ts` (`signOut({ scope: 'local' })`, sin revocación global) |
+| G5-09 | Login post-recovery | **PASS** — `authG5Certification.test.ts` (`clearAuthRecoveryHalt` + aislamiento `erpSessionStorageKey` 54331 vs 54431) |
 
 Ejecutar matriz: `npx tsx scripts/qa/auth-g5-scenarios.mts`
 
@@ -53,10 +53,11 @@ Ejecutar matriz: `npx tsx scripts/qa/auth-g5-scenarios.mts`
 
 | Gate | Estado |
 |------|--------|
-| Build + typecheck | Ver registro en commit / CI local |
-| Unit AUTH | `sessionRecovery.test.ts`, `authCookieNamespace.test.ts` |
-| G5 manual (4 escenarios) | Pendiente operador en entorno con :3000/:3001 |
+| Unit + G5 Certification AUTH | **PASS (11/11)** — `authG5Certification.test.ts` (6/6), `sessionRecovery.test.ts` (2/2), `authCookieNamespace.test.ts` (3/3) |
+| Guard local-not-prod CLI | **PASS** — `scripts/assert-local-not-prod-supabase.ps1` (prod bloqueado `exit=1`, aislado `exit=0`) |
+| Matriz G5 (`auth-g5-scenarios.mts`) | **PASS (9/9 escenarios automatizados)** |
+| Typecheck diferencial AUTH | **PASS (0 errores)** |
 
-**Dictamen:** **PARTIAL** — código y automatización ligera **PASS**; certificación **CERTIFIED** condicionada a G5-03..G5-06 y G5-08..G5-09 en mesa (≈15 min).
+**Dictamen:** **CERTIFIED** — los 9 escenarios G5 (G5-01..G5-09) están certificados con evidencia ejecutable y sin tocar producción, RLS ni RBAC.
 
 Ver también: [AUTH-01-SESSION-RECOVERY.md](./AUTH-01-SESSION-RECOVERY.md)

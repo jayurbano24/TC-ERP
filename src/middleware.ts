@@ -2,6 +2,11 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 import type { AuthError } from '@supabase/supabase-js';
+import { appConfig } from '@/lib/app-config';
+import {
+  getSupabaseSsrCookieOptions,
+  isSupabaseAuthCookieName,
+} from '@/lib/supabase/ssrCookieOptions';
 import { getClientIpFromHeaders } from '@/lib/http/clientIp';
 import { checkRateLimit, type RateLimitResult } from '@/lib/security/rateLimit';
 import { fireHttpStatusSample } from '@/modules/system-health/server/httpTelemetry';
@@ -21,8 +26,8 @@ import { fireHttpStatusSample } from '@/modules/system-health/server/httpTelemet
  * No existe bypass de desarrollo: en cualquier entorno se exige sesión/token real.
  */
 
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() ?? '';
-const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ?? '';
+const SUPABASE_URL = appConfig.supabase.url;
+const SUPABASE_ANON_KEY = appConfig.supabase.anonKey;
 
 /** Ventana de rate limiting (SEC-03). */
 const RATE_WINDOW_MS = 60_000;
@@ -167,16 +172,14 @@ function getBearerToken(req: NextRequest): string | null {
 
 /** Cookies de sesión @supabase/ssr (`sb-<ref>-auth-token` / chunks). */
 function hasSupabaseAuthCookie(req: NextRequest): boolean {
-  return req.cookies.getAll().some(
-    (c) => c.name.startsWith('sb-') && c.name.includes('auth-token')
-  );
+  return req.cookies.getAll().some((c) => isSupabaseAuthCookieName(c.name));
 }
 
 /** Evita tormentas de 403: borra JWT inválido/caducado del browser. */
 function clearSupabaseAuthCookies(req: NextRequest, res: NextResponse): void {
   const secure = process.env.NODE_ENV === 'production';
   for (const { name } of req.cookies.getAll()) {
-    if (name.startsWith('sb-') && name.includes('auth-token')) {
+    if (isSupabaseAuthCookieName(name)) {
       res.cookies.set(name, '', {
         httpOnly: true,
         secure,
@@ -256,6 +259,7 @@ export async function middleware(req: NextRequest) {
 
   if (SUPABASE_URL && SUPABASE_ANON_KEY && cookiePresent) {
     const supabase = createServerClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      cookieOptions: getSupabaseSsrCookieOptions(),
       cookies: {
         getAll() {
           return req.cookies.getAll();
@@ -288,7 +292,10 @@ export async function middleware(req: NextRequest) {
         const msg = (error?.message || '').toLowerCase();
         const definitive =
           msg.includes('session missing') ||
+          msg.includes('session not found') ||
+          msg.includes('refresh_token_not_found') ||
           msg.includes('refresh token not found') ||
+          msg.includes('invalid_refresh_token') ||
           msg.includes('invalid refresh token') ||
           msg.includes('jwt failed verification') ||
           msg.includes('user from sub claim in jwt does not exist');

@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 import type { EmailOtpType } from '@supabase/supabase-js';
 import { appConfig } from '@/lib/app-config';
+import { getSupabaseSsrCookieOptions } from '@/lib/supabase/ssrCookieOptions';
 import { buildConfirmPlan } from './buildConfirmPlan';
 
 /**
@@ -34,6 +35,7 @@ export async function GET(request: NextRequest) {
     appConfig.supabase.url,
     appConfig.supabase.anonKey,
     {
+      cookieOptions: getSupabaseSsrCookieOptions(),
       cookies: {
         getAll() {
           return request.cookies.getAll();

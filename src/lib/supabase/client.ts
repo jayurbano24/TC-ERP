@@ -1,8 +1,10 @@
 import { createBrowserClient } from "@supabase/ssr";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { appConfig } from "@/lib/app-config";
+import { getSupabaseSsrCookieOptions } from "@/lib/supabase/ssrCookieOptions";
 
 let browserClient: SupabaseClient | null = null;
+let browserClientKey: string | null = null;
 
 /**
  * Cliente Supabase de navegador (anon key) con sesión persistida en cookies
@@ -15,8 +17,13 @@ export function getSupabaseBrowserClient() {
     return null;
   }
 
-  if (!browserClient) {
-    browserClient = createBrowserClient(appConfig.supabase.url, appConfig.supabase.anonKey);
+  const key = `${appConfig.supabase.url}:${appConfig.runtimeProfile}`;
+  if (!browserClient || browserClientKey !== key) {
+    browserClient = createBrowserClient(appConfig.supabase.url, appConfig.supabase.anonKey, {
+      cookieOptions: getSupabaseSsrCookieOptions(),
+      isSingleton: true,
+    });
+    browserClientKey = key;
   }
 
   return browserClient;

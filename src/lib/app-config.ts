@@ -31,10 +31,12 @@ const supabaseUrl = useIsolatedStack && isolatedSupabaseUrl
     (supabaseProjectRef ? `https://${supabaseProjectRef}.supabase.co` : "");
 
 export const appConfig = {
+  runtimeProfile: runtimeProfile || "default",
   supabase: {
     projectRef: supabaseProjectRef,
     url: supabaseUrl,
     anonKey: supabaseAnonKey,
     configured: Boolean(supabaseUrl && supabaseAnonKey),
+    useIsolatedStack,
   },
 } as const;

@@ -2,6 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { appConfig } from "@/lib/app-config";
+import { getSupabaseSsrCookieOptions } from "@/lib/supabase/ssrCookieOptions";
 
 /**
  * Cliente Supabase con la IDENTIDAD del usuario (anon key + sesión en cookies).
@@ -19,6 +20,7 @@ export async function getSupabaseUserServerClient(): Promise<SupabaseClient | nu
   const cookieStore = await cookies();
 
   return createServerClient(appConfig.supabase.url, appConfig.supabase.anonKey, {
+    cookieOptions: getSupabaseSsrCookieOptions(),
     cookies: {
       getAll() {
         return cookieStore.getAll();

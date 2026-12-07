@@ -1,5 +1,6 @@
 import { getSupabaseBrowserClient } from '@/lib/supabase/client';
 import { apiFetch } from '@/lib/http/apiFetch';
+import { setErpSessionId } from '@/lib/session/erpSessionStorage';
 
 /** Registra sesión única por PC (API con service role, fallback Supabase cliente). */
 export async function registerUserSession(userId: string): Promise<string | null> {
@@ -14,7 +15,7 @@ export async function registerUserSession(userId: string): Promise<string | null
     if (res.ok) {
       const data = await res.json();
       if (data.sessionId) {
-        localStorage.setItem('tcerp_session_id', data.sessionId);
+        setErpSessionId(data.sessionId);
         return data.sessionId as string;
       }
     }
@@ -39,7 +40,7 @@ export async function registerUserSession(userId: string): Promise<string | null
     return null;
   }
 
-  localStorage.setItem('tcerp_session_id', data.id);
+  setErpSessionId(data.id);
   return data.id as string;
 }
 

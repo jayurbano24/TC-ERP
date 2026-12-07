@@ -8,6 +8,7 @@ import {
   LoginLayout,
 } from '@/components/auth';
 import { signInWithEmail } from '@/lib/auth';
+import { clearAuthRecoveryHalt } from '@/lib/auth/sessionRecovery';
 import { resolveHomePath } from '@/lib/auth/resolveHomePath';
 import { fetchAuthzMe } from '@/components/authz/AuthzProvider';
 import { registerUserSession } from '@/lib/userSession';
@@ -61,6 +62,7 @@ export default function LoginPage() {
       const loginIdentifier = normalizeLoginEmail(email);
 
       const authData = await signInWithEmail(loginIdentifier, password);
+      clearAuthRecoveryHalt();
 
       if (authData?.user?.id) {
         // Esperar a que cookies/sesión Auth queden usables (evita bounce al login).

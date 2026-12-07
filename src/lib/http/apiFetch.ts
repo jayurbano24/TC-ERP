@@ -1,42 +1,24 @@
 import { getSupabaseBrowserClient } from '@/lib/supabase/client';
+import {
+  isAuthRecoveryHalted,
+  redirectToLoginAfterAuthFailure,
+} from '@/lib/auth/sessionRecovery';
+import { coordinatedRefreshAccessToken } from '@/lib/auth/refreshCoordinator';
+import { clearErpSessionId } from '@/lib/session/erpSessionStorage';
 
-/** Un solo refresh en vuelo: evita races de refresh-token que borran la sesión. */
-let refreshInFlight: Promise<string | null> | null = null;
-
-async function refreshAccessToken(): Promise<string | null> {
-  if (refreshInFlight) return refreshInFlight;
-  refreshInFlight = (async () => {
-    try {
-      const supabase = getSupabaseBrowserClient();
-      if (!supabase) return null;
-      const { data, error } = await supabase.auth.refreshSession();
-      if (error) {
-        console.warn('[apiFetch] refreshSession:', error.message);
-        return null;
-      }
-      return data.session?.access_token ?? null;
-    } catch (err) {
-      console.warn('[apiFetch] refreshSession failed', err);
-      return null;
-    } finally {
-      refreshInFlight = null;
-    }
-  })();
-  return refreshInFlight;
+function isWriteMethod(method: string | undefined): boolean {
+  const m = (method || 'GET').toUpperCase();
+  return m === 'POST' || m === 'PUT' || m === 'PATCH' || m === 'DELETE';
 }
 
 async function attachAuthHeaders(headers: Headers): Promise<void> {
+  if (isAuthRecoveryHalted()) return;
   try {
     const supabase = getSupabaseBrowserClient();
     if (!supabase) return;
 
-    let { data } = await supabase.auth.getSession();
-    let token = data.session?.access_token;
-
-    if (!token) {
-      token = (await refreshAccessToken()) ?? undefined;
-    }
-
+    const { data } = await supabase.auth.getSession();
+    const token = data.session?.access_token;
     if (token) {
       headers.set('Authorization', `Bearer ${token}`);
     }
@@ -50,12 +32,18 @@ async function attachAuthHeaders(headers: Headers): Promise<void> {
  *
  * 1) Envía cookies (`credentials: 'same-origin'`) — vía principal de `requireApiUser`.
  * 2) Adjunta `Authorization: Bearer <access_token>` si hay sesión.
- * 3) Si no hay token, intenta `refreshSession()` una vez (sesión caducada tras
- *    cargas largas como G985).
- * 4) Ante 401, refresca JWT y reintenta una vez (evita toast "No autenticado"
- *    por access token corto).
+ * 3) Ante 401 en métodos seguros, un único refresh coordinado y un reintento.
+ * 4) No reintenta escrituras (POST/PUT/PATCH/DELETE) tras 401.
  */
 export async function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  if (isAuthRecoveryHalted()) {
+    redirectToLoginAfterAuthFailure();
+    return new Response(JSON.stringify({ error: 'No autenticado' }), {
+      status: 401,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
   const headers = new Headers(init.headers);
   await attachAuthHeaders(headers);
 
@@ -66,9 +54,11 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
   });
 
   if (res.status !== 401) return res;
+  if (isAuthRecoveryHalted()) return res;
+  if (isWriteMethod(init.method)) return res;
 
   try {
-    const token = await refreshAccessToken();
+    const token = await coordinatedRefreshAccessToken('http_401');
     if (!token) return res;
 
     const retryHeaders = new Headers(init.headers);
@@ -120,11 +110,7 @@ export function isAuthFailureText(...parts: Array<string | undefined | null>): b
 /** Redirige al login sin spamear toasts (sesión caducada). */
 export function redirectToLogin(): void {
   if (typeof window === 'undefined') return;
-  try {
-    localStorage.removeItem('tcerp_session_id');
-  } catch {
-    /* ignore */
-  }
+  clearErpSessionId();
   window.location.assign('/');
 }
 

@@ -8,6 +8,16 @@ import { canViewNavItem } from "@/lib/navigation-permissions";
 import { useAuthz } from "@/components/authz";
 import { useTheme } from "@/components/theme-provider";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import {
+  clearAuthRecoveryHalt,
+  isAuthRecoveryHalted,
+  redirectToLoginAfterAuthFailure,
+} from "@/lib/auth/sessionRecovery";
+import { coordinatedRefreshAccessToken } from "@/lib/auth/refreshCoordinator";
+import {
+  clearErpSessionId,
+  getErpSessionId,
+} from "@/lib/session/erpSessionStorage";
 import { registerUserSession, touchUserSession } from "@/lib/userSession";
 import {
   SESSION_ACTIVITY_THROTTLE_MS,
@@ -91,7 +101,7 @@ export function ErpShell({ children }: { children: React.ReactNode }) {
     try {
       const supabase = getSupabaseBrowserClient();
       if (supabase) {
-        const localSessionId = localStorage.getItem('tcerp_session_id');
+        const localSessionId = getErpSessionId();
         if (localSessionId && currentUser?.id !== 'dev-user') {
           try {
             await supabase.from('user_sessions').delete().eq('id', localSessionId);
@@ -108,7 +118,7 @@ export function ErpShell({ children }: { children: React.ReactNode }) {
         }
       }
     } finally {
-      localStorage.removeItem('tcerp_session_id');
+      clearErpSessionId();
       localStorage.removeItem('tcerp_dev_session');
       localStorage.removeItem(LAST_USER_KEY);
       // Hard navigate: evita "Failed to fetch" del App Router tras sesión caducada.
@@ -137,6 +147,11 @@ export function ErpShell({ children }: { children: React.ReactNode }) {
 
     async function loadUser() {
       try {
+        if (isAuthRecoveryHalted()) {
+          redirectToLoginAfterAuthFailure();
+          return;
+        }
+
         const supabase = getSupabaseBrowserClient();
         if (!supabase) {
           router.push('/');
@@ -146,20 +161,28 @@ export function ErpShell({ children }: { children: React.ReactNode }) {
         // getUser valida JWT; si falla, un refresh evita bounce falso en cold start.
         let user = (await supabase.auth.getUser()).data.user;
         if (!user) {
-          const { data: refreshed } = await supabase.auth.refreshSession();
-          user = refreshed.session?.user ?? null;
+          const token = await coordinatedRefreshAccessToken('missing_bearer');
+          if (isAuthRecoveryHalted()) {
+            redirectToLoginAfterAuthFailure();
+            return;
+          }
+          user = token
+            ? (await supabase.auth.getUser()).data.user ?? null
+            : null;
         }
         if (!user) {
           router.push('/');
           return;
         }
 
+        clearAuthRecoveryHalt();
+
         const userId = user.id;
         // Gracia de sesión: marcar usuario conocido (sin expulsar por fallos de user_sessions).
         markUser(userId);
 
         {
-          let localSessionId = localStorage.getItem('tcerp_session_id');
+          let localSessionId = getErpSessionId();
           if (!localSessionId) {
             localSessionId = await registerUserSession(userId);
             if (!localSessionId) {
@@ -177,7 +200,7 @@ export function ErpShell({ children }: { children: React.ReactNode }) {
 
             if (sessionError?.code === 'PGRST116' || (!sessionError && !sessionData)) {
               // Sesión local huérfana: re-registrar en lugar de cerrar sesión.
-              localStorage.removeItem('tcerp_session_id');
+              clearErpSessionId();
               const renewed = await registerUserSession(userId);
               if (!renewed) {
                 console.warn('No se pudo renovar user_sessions; se continúa con Auth.');
@@ -186,14 +209,14 @@ export function ErpShell({ children }: { children: React.ReactNode }) {
               if (isSessionIdle(sessionData.last_seen ?? sessionData.created_at)) {
                 // Presencia idle: renovar fila, NO cerrar Auth (evita bounce al recargar).
                 await supabase.from('user_sessions').delete().eq('id', localSessionId);
-                localStorage.removeItem('tcerp_session_id');
+                clearErpSessionId();
                 await registerUserSession(userId);
               } else {
                 const sessionAgeHours =
                   (Date.now() - new Date(sessionData.created_at).getTime()) / (1000 * 60 * 60);
                 if (sessionAgeHours > 16) {
                   await supabase.from('user_sessions').delete().eq('id', localSessionId);
-                  localStorage.removeItem('tcerp_session_id');
+                  clearErpSessionId();
                   await registerUserSession(userId);
                 }
               }
@@ -275,7 +298,7 @@ export function ErpShell({ children }: { children: React.ReactNode }) {
     const tick = window.setInterval(() => {
       void (async () => {
         if (disposed) return;
-        const sessionId = localStorage.getItem('tcerp_session_id');
+        const sessionId = getErpSessionId();
         if (!sessionId) return;
 
         const visible = document.visibilityState === 'visible';
@@ -301,7 +324,7 @@ export function ErpShell({ children }: { children: React.ReactNode }) {
         if (!ok && !disposed) {
           // Presencia invalidada: si Auth sigue viva, re-registrar (usuario activo en esta PC).
           // Solo cerrar Auth si el JWT también murió.
-          localStorage.removeItem('tcerp_session_id');
+          clearErpSessionId();
           try {
             const supabase = getSupabaseBrowserClient();
             const authUser = supabase

@@ -155,7 +155,7 @@ export default function TallerPage() {
   // CQRS Dashboard State (Strangler Fig) — desactivado en cliente hasta que
   // USE_NEW_PROD_DASHBOARD esté activo en prod. Evita 403 ruidosos en consola
   // cuando el flag/authz no permiten el endpoint opcional.
-  const useNewDashboard: boolean = false;
+  const useNewDashboard = false as boolean;
   const dashboardKpis: {
     diagnosticosPendientes: number;
     diagnosticosEnProceso: number;

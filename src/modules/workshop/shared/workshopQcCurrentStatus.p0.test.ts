@@ -42,8 +42,7 @@ describe('P0 hotfix — workshop queue current_status (G3)', () => {
   });
 
   it('[3] current_status ausente bloquea QC (guard legítimo)', () => {
-    const row = { id: 'TC-30761', etapa: 'CONTROL DE CALIDAD' };
-    expect(wouldBlockWorkshopConfirm('qc', row)).toBe(true);
+    expect(wouldBlockWorkshopConfirm('qc', { current_status: undefined })).toBe(true);
     expect(
       formatWorkshopActionStageMismatchMessage({
         currentStatus: 'desconocido',

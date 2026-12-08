@@ -23,7 +23,7 @@ export async function fetchWorkshopTasksPageViaApi(
   tab: WorkshopTabId,
   cursor?: string | null,
   search?: string,
-  limit = BATCH_LIMITS.WORKSHOP_QUEUE_PAGE_OS,
+  limit: number = BATCH_LIMITS.WORKSHOP_QUEUE_PAGE_OS,
   listParams?: WorkshopQueueListParams & { page?: number },
 ): Promise<WorkshopTasksPage> {
   let searchTruncated = false;

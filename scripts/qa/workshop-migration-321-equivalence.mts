@@ -22,7 +22,7 @@ const body321 = readFileSync(
   'utf8',
 );
 const rollback257 = readFileSync(
-  join(migrationsDir, '321_count_workshop_os_all_tabs_rollback.sql'),
+  join(process.cwd(), 'supabase', 'rollbacks', '321_count_workshop_os_all_tabs_rollback.sql'),
   'utf8',
 );
 

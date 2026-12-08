@@ -155,7 +155,7 @@ export default function TallerPage() {
   // CQRS Dashboard State (Strangler Fig) — desactivado en cliente hasta que
   // USE_NEW_PROD_DASHBOARD esté activo en prod. Evita 403 ruidosos en consola
   // cuando el flag/authz no permiten el endpoint opcional.
-  const useNewDashboard = false;
+  const useNewDashboard: boolean = false;
   const dashboardKpis: {
     diagnosticosPendientes: number;
     diagnosticosEnProceso: number;
@@ -819,7 +819,7 @@ export default function TallerPage() {
 
   const seriesIdsForHistory = (item: any): string[] => {
     if (item.all_dbIds?.length) {
-      return [...new Set(item.all_dbIds.map((id: string) => String(id)))];
+      return Array.from(new Set(item.all_dbIds.map((id: unknown) => String(id))));
     }
     if (item.dbId) return [String(item.dbId)];
     return [];

@@ -758,7 +758,10 @@ async function collectQueueOsIds(
   let cursor: string | null = null;
 
   for (let page = 0; page < 100 && ids.length < MAX_QUEUE_OS; page++) {
-    const { data, error } = await supabase.rpc('workshop_list_os_queue_page', {
+    const { data, error }: {
+      data: { service_order_id?: string }[] | null;
+      error: { message?: string } | null;
+    } = await supabase.rpc('workshop_list_os_queue_page', {
       p_status: status,
       p_cursor: cursor,
       p_limit: QUEUE_PAGE_SIZE + 1,
@@ -779,15 +782,26 @@ async function collectQueueOsIds(
   return ids;
 }
 
+type ScrapBoxFields = { box_code?: string | null; rack_location?: string | null };
+
+function scrapBoxFields(boxes: unknown): ScrapBoxFields | null {
+  if (!boxes) return null;
+  const row = Array.isArray(boxes) ? boxes[0] : boxes;
+  if (!row || typeof row !== 'object') return null;
+  const box = row as ScrapBoxFields;
+  return { box_code: box.box_code ?? null, rack_location: box.rack_location ?? null };
+}
+
 /** Ya en Bodega SCRAPS (BOX-BAD / rack SCRAP) → fuera de cola Taller SCRAPS. */
 function isSeriesAlreadyInScrapBox(row: {
   current_box_id?: string | null;
-  boxes?: { box_code?: string | null; rack_location?: string | null } | null;
+  boxes?: unknown;
 }): boolean {
   if (row.current_box_id) return true;
-  const rack = String(row.boxes?.rack_location || '').toUpperCase();
+  const box = scrapBoxFields(row.boxes);
+  const rack = String(box?.rack_location || '').toUpperCase();
   if (rack === 'SCRAP' || rack === 'SCRAPS' || rack.startsWith('SCRAP')) return true;
-  const code = String(row.boxes?.box_code || '').toUpperCase();
+  const code = String(box?.box_code || '').toUpperCase();
   return code.startsWith('BOX-BAD');
 }
 

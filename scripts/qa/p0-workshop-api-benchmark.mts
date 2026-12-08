@@ -62,7 +62,7 @@ const endpoints = [
 ] as const;
 
 console.log(`# base=${BASE} runs=${RUNS} auth_cookie=${COOKIE ? 'provided' : 'missing'}`);
-const out = [];
+const out: Awaited<ReturnType<typeof bench>>[] = [];
 for (const [label, path] of endpoints) {
   out.push(await bench(label, path));
 }

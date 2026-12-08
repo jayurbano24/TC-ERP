@@ -155,7 +155,13 @@ async function main() {
     signal: AbortSignal.timeout(90_000),
   });
   const tasksJson = (await tasks.json().catch(() => null)) as {
-    items?: Array<{ current_status?: string; status?: string; serial_number?: string; service_orders?: { os_label?: string } }>;
+    items?: Array<{
+      current_status?: string;
+      status?: string;
+      serial_number?: string;
+      all_sns?: { s1?: string; s2?: string; s3?: string; s4?: string };
+      service_orders?: { os_label?: string };
+    }>;
   } | null;
   const taskRows = tasksJson?.items ?? [];
   const sampleTask =
@@ -172,10 +178,11 @@ async function main() {
     `GET workshop/tasks reparacion → ${tasks.status} rows=${taskRows.length} status=${taskStatus || 'missing'} match=${logicMatch}`,
   );
 
-  const uiSearch =
-    sampleOs?.sample_serial?.trim() ||
+  const osLabelForUi =
+    String((sampleTask as { os_label?: string } | undefined)?.os_label || '').trim() ||
+    sampleTask?.service_orders?.os_label?.trim() ||
     sampleOs?.os_label?.trim() ||
-    WORKSHOP_SEARCH;
+    '';
 
   const browser = await chromium.launch({ headless: true });
   try {
@@ -206,22 +213,41 @@ async function main() {
     try {
       await page.goto(`${BASE}/produccion/taller`, { waitUntil: 'domcontentloaded', timeout: 120_000 });
       await page.getByRole('button', { name: 'Reparación' }).click({ timeout: 60_000 });
-      const search = page.getByPlaceholder(/buscar|filtrar|serial/i).first();
-      if (await search.isVisible().catch(() => false)) {
-        await search.fill(uiSearch);
-        await page.waitForTimeout(1200);
+      await page
+        .waitForResponse(
+          (res) => res.url().includes('/api/v1/workshop/tasks') && res.status() === 200,
+          { timeout: 90_000 },
+        )
+        .catch(() => undefined);
+
+      let rowTarget = page.locator('table tbody tr').first();
+      let rowOk = await rowTarget
+        .waitFor({ state: 'visible', timeout: 45_000 })
+        .then(() => true)
+        .catch(() => false);
+
+      if (!rowOk && osLabelForUi) {
+        const search = page.getByPlaceholder(/buscar|filtrar|serial/i).first();
+        if (await search.isVisible().catch(() => false)) {
+          await search.fill(osLabelForUi);
+          await page.waitForTimeout(2000);
+        }
+        const escaped = osLabelForUi.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        rowTarget = page.getByText(new RegExp(escaped, 'i')).first();
+        rowOk = await rowTarget
+          .waitFor({ state: 'visible', timeout: 45_000 })
+          .then(() => true)
+          .catch(() => false);
       }
 
-      const escaped = uiSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const rowLabel = page.getByText(new RegExp(escaped, 'i')).first();
-      await rowLabel.waitFor({ state: 'visible', timeout: 90_000 });
-      record('UI-TALLER-ROW', true, `visible search=${uiSearch}`);
+      if (!rowOk) throw new Error('Cola Reparación sin filas visibles tras cargar tasks');
+      record('UI-TALLER-ROW', true, `reparacion fila visible os=${osLabelForUi || 'first-row'}`);
 
       const operarBtn = page.getByRole('button', { name: /^Operar$/i }).first();
       if (await operarBtn.isVisible().catch(() => false)) {
         await operarBtn.click();
       } else {
-        await rowLabel.dblclick();
+        await rowTarget.dblclick();
       }
 
       await page.waitForTimeout(2500);

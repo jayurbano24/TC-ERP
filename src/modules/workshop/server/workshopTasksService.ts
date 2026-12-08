@@ -48,6 +48,13 @@ import {
 } from '@/modules/workshop/server/workshopQueueFilterHelpers';
 import { listDispatchedSkusByServiceOrders } from '@/modules/parts/server/partsService';
 
+/** Equipo Listo: conteo con auditoría (count_workshop_os_all_tabs.listo), no el status crudo. */
+export function listoCountFromAllTabs(totals: unknown): number | null {
+  if (!totals || typeof totals !== 'object' || !('listo' in totals)) return null;
+  const n = Number((totals as { listo: unknown }).listo);
+  return Number.isFinite(n) ? n : null;
+}
+
 export type WorkshopTabId =
   | 'diagnostico'
   | 'reparacion'
@@ -1134,12 +1141,9 @@ async function paginateSearchResultsWithServerFilters(
     excelFilters: opts.excelFilters,
     limit,
   })) {
-    const { data: listoTotal } = await supabase.rpc('count_workshop_os_by_status', {
-      p_status: 'in_central_warehouse',
-    });
-    if (typeof listoTotal === 'number' && Number.isFinite(listoTotal)) {
-      totalOs = listoTotal;
-    }
+    const { data: totals } = await supabase.rpc('count_workshop_os_all_tabs');
+    const listoTotal = listoCountFromAllTabs(totals);
+    if (listoTotal != null) totalOs = listoTotal;
   }
 
   return { items, nextCursor: null, totalOs, page: pageNum };
@@ -1211,10 +1215,7 @@ async function queryListoTasksPage(
   );
 
   const { data: totalOs } = await supabase.rpc('count_workshop_os_all_tabs');
-  const listoTotal =
-    totalOs && typeof totalOs === 'object' && 'listo' in (totalOs as object)
-      ? Number((totalOs as { listo: number }).listo)
-      : items.length;
+  const listoTotal = listoCountFromAllTabs(totalOs) ?? items.length;
 
   return {
     items,

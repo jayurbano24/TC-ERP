@@ -10,10 +10,13 @@ import {
   type WorkshopQueueTabId,
 } from '@/modules/workshop/shared/workshopQueueTablePolicy';
 
+export type { WorkshopQueueTabId };
+
 export type WorkshopQueueRow = {
   id?: string;
   dbId: string;
   groupId?: string;
+  all_dbIds?: string[];
   sn?: string;
   all_sns?: string[];
   tecnologia?: string;

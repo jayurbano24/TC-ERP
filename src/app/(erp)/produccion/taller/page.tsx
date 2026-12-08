@@ -155,13 +155,15 @@ export default function TallerPage() {
   // CQRS Dashboard State (Strangler Fig) — desactivado en cliente hasta que
   // USE_NEW_PROD_DASHBOARD esté activo en prod. Evita 403 ruidosos en consola
   // cuando el flag/authz no permiten el endpoint opcional.
-  const useNewDashboard = false as boolean;
-  const dashboardKpis: {
+  function workshopDashboardFlag(): boolean {
+    return false;
+  }
+  const [dashboardKpis] = useState<{
     diagnosticosPendientes: number;
     diagnosticosEnProceso: number;
     reparacionesEnEspera: number;
     reparacionesActivas: number;
-  } | null = null;
+  } | null>(null);
 
   // Diagnostic Modal State
   const [isFunctionalChecklistOpen, setIsFunctionalChecklistOpen] = useState(false);
@@ -1678,7 +1680,7 @@ ${repairCorrectionChanged ? `- Reparación corregida en QC: ${selectedDiagnostic
       <div className="space-y-6 sm:space-y-8 min-w-0">
         
         {/* NEW CQRS DASHBOARD (Strangler Fig) */}
-        {useNewDashboard && dashboardKpis && (
+        {workshopDashboardFlag() && dashboardKpis && (
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 animate-rise-in">
             <Card className="rounded-2xl border-2 border-[var(--accent)] bg-[var(--primary)] p-4 text-[var(--primary-foreground)]">
               <h3 className="text-[10px] font-black tracking-widest uppercase opacity-80">Diagnósticos Pendientes</h3>

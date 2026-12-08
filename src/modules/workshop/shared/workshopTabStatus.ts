@@ -1,12 +1,5 @@
 import type { WorkshopTabId } from '@/modules/workshop/client/workshop';
 
-/** Copia canónica de `series.current_status` desde fila API de cola Taller (sin inferir desde `etapa`). */
-export function workshopQueueRowCurrentStatusFromApi(row: {
-  current_status?: string | null;
-}): string {
-  return String(row.current_status ?? '').trim();
-}
-
 const WORKSHOP_STAGE_LABEL_BY_STATUS: Record<string, string> = {
   in_workshop: 'Diagnóstico',
   in_qc: 'Reparación',
@@ -23,6 +16,14 @@ const WORKSHOP_STAGE_LABEL_BY_STATUS: Record<string, string> = {
 export function workshopStageLabelForStatus(status: string | null | undefined): string {
   const key = String(status || '').trim();
   return WORKSHOP_STAGE_LABEL_BY_STATUS[key] || key || 'desconocida';
+}
+
+/** Estado canónico de fila de cola desde API Taller (no inferir desde `etapa`). */
+export function workshopQueueRowCurrentStatusFromApi(row: {
+  current_status?: string | null;
+  status?: string | null;
+}): string {
+  return String(row.current_status ?? row.status ?? '').trim();
 }
 
 /** Estado de serie esperado para ejecutar la acción (alineado a RPC 289). */

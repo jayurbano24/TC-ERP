@@ -3,7 +3,7 @@
 import React, { useState, useMemo, useRef, useCallback, startTransition } from 'react';
 import { ModulePage } from "@/components/module-page";
 import { Card, Button, Badge, notify, confirmDialog, DataTable, HorizontalScrollArea, TablePagination } from "@/components/ui";
-import { Wrench, Stethoscope, Search, Filter, Box, Plus, Activity, AlertCircle, ArrowRight, XCircle, Clock, ChevronLeft, ChevronRight, ChevronDown, User, CheckSquare, ServerCrash, RefreshCw, Zap, Trash2, Loader2, RotateCcw, History, ClipboardList, Package, Send, ScanLine, X, BarChart3, Layers, Edit2, Eye, Printer, Download, MessageSquare, PackagePlus, Hourglass } from 'lucide-react';
+import { Wrench, Stethoscope, Search, Filter, Box, Activity, AlertCircle, ArrowRight, XCircle, Clock, ChevronLeft, ChevronRight, ChevronDown, User, CheckSquare, ServerCrash, RefreshCw, Zap, Trash2, Loader2, RotateCcw, History, ClipboardList, Package, Send, ScanLine, X, BarChart3, Layers, Edit2, Eye, Printer, Download, MessageSquare, PackagePlus, Hourglass } from 'lucide-react';
 import { type WorkshopTabId } from '@/modules/workshop/client/workshop';
 import { locateWorkshopEquipmentViaApi, addWorkshopCommentViaApi, fetchWorkshopTabDatasetViaApi, type WorkshopLocateResult } from '@/lib/api/workshopTasks';
 import { BATCH_LIMITS } from '@/shared/constants/batchLimits';
@@ -1196,7 +1196,9 @@ ${repairCorrectionChanged ? `- Reparación corregida en QC: ${selectedDiagnostic
       setReacondTests([]);
       setOperateProgress(null);
       void queryClient.invalidateQueries({ queryKey: ['workshop-tab-counts'] });
-      void fetchTasks();
+      void fetchTasks().catch((err: unknown) => {
+        console.warn('[taller] refresh cola tras operar:', err);
+      });
     } catch (error: unknown) {
       const message =
         error instanceof Error ? error.message : 'Error en operación de Taller';
@@ -2090,21 +2092,6 @@ ${repairCorrectionChanged ? `- Reparación corregida en QC: ${selectedDiagnostic
                                 Solicitar pieza por lote ({selectedRows.length} OS)
                               </Button>
                             )}
-                            <Button 
-                              variant="primary" 
-                              className="bg-[var(--primary)] text-[var(--primary-foreground)] shadow-lg hover:opacity-90" 
-                              leftIcon={<Plus className="w-4 h-4" />}
-                              onClick={() => {
-                                setResponsableOverrides((prev) => {
-                                  const next = { ...prev };
-                                  for (const id of selectedRows) next[id] = 'ASIGNADO';
-                                  return next;
-                                });
-                                setSelectedRows([]);
-                              }}
-                            >
-                              Asignar a Mí ({selectedRows.length} eq.)
-                            </Button>
                             <Button 
                               variant="primary" 
                               className="bg-amber-500 hover:bg-amber-600 text-white shadow-lg shadow-amber-500/20" 
